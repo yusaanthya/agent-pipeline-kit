@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// agent-pipeline-gate: evaluate | replay | backtest | check-paths | hook.
+// agent-pipeline-gate: evaluate | replay | backtest | check-paths | hook | merge.
 import { readFile as fsReadFile, realpath } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ import { collect as realCollect, collectPaths } from './collect/collect.js';
 import { makeGithub } from './collect/github.js';
 import { isRefName } from './collect/git.js';
 import { run as realRun } from './collect/proc.js';
+import { parseManifest } from './core/manifest.js';
 import { evaluate, evaluatePaths } from './core/verdict.js';
 
 const USAGE = [
@@ -15,6 +16,7 @@ const USAGE = [
   '       agent-pipeline-gate backtest --repo OWNER/NAME --repo-dir DIR --since ISO --until ISO [--base BRANCH] [--manifest FILE]',
   '       agent-pipeline-gate check-paths --repo OWNER/NAME --repo-dir DIR --base BRANCH --head SHA [--lane NAME] [--item ID] [--manifest FILE]',
   '       agent-pipeline-gate hook --repo-dir DIR   (PreToolUse tool-call JSON on stdin)',
+  '       agent-pipeline-gate merge --repo OWNER/NAME --pr N --repo-dir DIR',
 ];
 
 const COMMANDS = {
@@ -23,6 +25,7 @@ const COMMANDS = {
   backtest: { required: ['repo', 'repo-dir', 'since', 'until'], optional: ['base', 'manifest'] },
   'check-paths': { required: ['repo', 'repo-dir', 'base', 'head'], optional: ['lane', 'item', 'manifest'] },
   hook: { required: ['repo-dir'], optional: [] },
+  merge: { required: ['repo', 'pr', 'repo-dir'], optional: [] },
 };
 
 const DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/;
@@ -245,6 +248,42 @@ async function runHook(opts, io) {
   }
 }
 
+// Evaluates a pull request as the hook does for a merge call that carries the selected
+// lane's own marker, and squash-merges it when the verdict is `merge` and this kit
+// checkout is the commit the manifest pins. One write, no retry; any other case writes nothing.
+async function runMerge(opts, io, kit) {
+  const { result, input } = await gate({
+    repo: opts.repo,
+    prNumber: Number(opts.pr),
+    repoDir: opts['repo-dir'],
+    callerLane: null,
+    titleLane: { commitMessage: null, selfMarker: true },
+    replay: false,
+    manifestFile: null,
+  }, io);
+  const refuse = (extra = {}) => {
+    io.out(JSON.stringify({ ...result, kit, merged: false, ...extra }));
+    return 1;
+  };
+  if (result.verdict !== 'merge') return refuse();
+  const pinned = parseManifest(input.manifestText).manifest.kit;
+  if (kit !== pinned) return refuse({ reason: 'kit-mismatch', detail: `the kit checkout is ${kit}, the manifest pins ${pinned}` });
+  const { method, expectedHeadSha, commitMessage } = result.merge;
+  let response;
+  try {
+    response = await makeGithub(io.run).mergePull(opts.repo, Number(opts.pr), {
+      method, sha: expectedHeadSha, title: input.pr.title, message: commitMessage,
+    });
+  } catch (error) {
+    return refuse({ reason: 'merge-failed', detail: String(error?.message ?? error) });
+  }
+  if (response?.merged !== true || typeof response.sha !== 'string' || !/^[0-9a-f]{40}$/.test(response.sha)) {
+    return refuse({ reason: 'merge-failed', detail: `GitHub did not report a merge: ${JSON.stringify(response).slice(0, 300)}` });
+  }
+  io.out(JSON.stringify({ ...result, kit, merged: true, mergeCommit: response.sha }));
+  return 0;
+}
+
 /**
  * @param {string[]} argv
  * @param {object} [overrides] test seams: collect, run, readFile, stdin, out, err, cliDir
@@ -278,6 +317,7 @@ export async function main(argv, overrides = {}) {
   const kit = await kitCommit(io.run, io.cliDir);
   if (parsed.command === 'check-paths') return runCheckPaths(parsed.opts, io, kit);
   if (parsed.command === 'backtest') return runBacktest(parsed.opts, io, kit);
+  if (parsed.command === 'merge') return runMerge(parsed.opts, io, kit);
   return runOne(parsed.command, parsed.opts, io, kit);
 }
 

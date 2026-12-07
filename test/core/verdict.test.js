@@ -744,3 +744,22 @@ test('no reason of a content rule carries file text', () => {
   assert.deepEqual(result.reasons.map((r) => r.code), ['rule-line-change', 'rule-line-change', 'rule-keys']);
   assert.ok(!JSON.stringify(result).includes('SECRET-TEXT'));
 });
+
+test('title lane: selfMarker stands for a merge message that is exactly the selected lane marker', () => {
+  const caller = (titleLane) => {
+    const input = asCaller(baseline(), { title_prefix: 'chore(nightly): ' });
+    input.callerLane = null;
+    input.pr.title = 'chore(nightly): tidy';
+    input.titleLane = titleLane;
+    return input;
+  };
+  assert.equal(evaluate(caller({ commitMessage: null, selfMarker: true })).verdict, 'merge');
+  assert.equal(evaluate(caller({ commitMessage: null, selfMarker: true })).lane, 'nightly');
+  assert.equal(evaluate(caller({ commitMessage: 'Auto-Merged-By: test-nightly' })).verdict, 'merge');
+  const without = evaluate(caller({ commitMessage: null }));
+  assert.equal(without.verdict, 'hold:owner');
+  assert.equal(without.reasons[0].code, 'lane-marker-mismatch');
+  const twin = caller({ commitMessage: null, selfMarker: true });
+  editManifest(twin, (m) => { m.lanes.weekly = { ...m.lanes.nightly, title_prefix: 'chore(weekly): ' }; });
+  assert.equal(evaluate(twin).reasons[0].code, 'lane-marker-mismatch');
+});

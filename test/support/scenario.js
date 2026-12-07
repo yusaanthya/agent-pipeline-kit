@@ -72,3 +72,22 @@ export async function hook(call, over = {}) {
   const code = await main(['hook', '--repo-dir', '/work/clone'], { run: world.run, stdin, out: () => {}, err: (line) => err.push(line) });
   return { code, err };
 }
+
+export const mergeArgv = ['merge', '--repo', REPO, '--pr', '7', '--repo-dir', '/work/clone'];
+const PINNED = 'a'.repeat(40); // the `kit` of the fake world's manifest
+
+/**
+ * Runs the `merge` command against the fake world, whose kit checkout is the
+ * commit its manifest pins unless `over.refs` says otherwise (`HEAD: undefined`
+ * makes the checkout unreadable). `puts` are the recorded merge writes.
+ * @param {object} [over] makeWorld overrides; `merge` is the canned answer of the write
+ * @param {string[]} [argv]
+ */
+export async function merge(over = {}, argv = mergeArgv) {
+  const world = makeWorld({ ...over, pid: process.pid, refs: { HEAD: PINNED, ...over.refs }, rest: { ...noPromotion, ...codexCleanOn(), ...over.rest } });
+  const out = [];
+  const err = [];
+  const code = await main(argv, { run: world.run, out: (line) => out.push(line), err: (line) => err.push(line) });
+  const puts = world.calls.filter((c) => c.cmd === 'gh' && c.args.includes('PUT'));
+  return { code, result: out.length === 1 ? JSON.parse(out[0]) : null, out, err, world, puts };
+}
