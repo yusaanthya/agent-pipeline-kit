@@ -130,7 +130,7 @@ test('cli: replay failure carries null merge facts', async () => {
 
 const usageRows = [
   { name: 'no arguments', argv: [] },
-  { name: 'unknown command', argv: ['merge'] },
+  { name: 'merge without its options', argv: ['merge'] },
   { name: 'help is not a command', argv: ['--help'] },
   { name: 'unknown option', argv: [...evalArgs, '--force', 'x'] },
   { name: 'option without a value', argv: [...evalArgs, '--lane'] },
