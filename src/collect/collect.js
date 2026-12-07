@@ -17,7 +17,7 @@ function need(condition, message) {
 }
 
 /**
- * @param {{repo: string, prNumber: number, repoDir: string, callerLane?: string|null, titleLane?: {commitMessage: string|null}|null, replay?: boolean, manifestFile?: string|null}} options
+ * @param {{repo: string, prNumber: number, repoDir: string, callerLane?: string|null, titleLane?: {commitMessage: string|null, selfMarker?: boolean}|null, replay?: boolean, manifestFile?: string|null}} options
  * @param {{run: Function, readFile: (path: string) => Promise<string>, pid?: number}} deps
  * @returns {Promise<import('../core/verdict.js').GateInput>} throws on any failed or unexpected API or git result
  */
