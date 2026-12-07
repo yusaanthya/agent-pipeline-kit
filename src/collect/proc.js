@@ -8,17 +8,18 @@ const ALLOWED = new Set(['git', 'gh']);
 /**
  * @param {'git'|'gh'} cmd
  * @param {string[]} args
- * @param {{cwd?: string, maxBuffer?: number, timeoutMs?: number}} [options]
+ * @param {{cwd?: string, maxBuffer?: number, timeoutMs?: number, input?: string}} [options] `input` is written to standard input
  * @returns {Promise<{stdout: Buffer, stderr: Buffer, code: number}>} resolves on any exit code;
  *   rejects when the process cannot be started, times out or exceeds maxBuffer
  */
-export function run(cmd, args, { cwd, maxBuffer = 256 * 1024 * 1024, timeoutMs = 120_000 } = {}) {
+export function run(cmd, args, { cwd, maxBuffer = 256 * 1024 * 1024, timeoutMs = 120_000, input } = {}) {
   if (!ALLOWED.has(cmd)) return Promise.reject(new Error(`refusing to spawn ${cmd}`));
   if (!Array.isArray(args) || args.some((a) => typeof a !== 'string' || a.includes('\0'))) {
     return Promise.reject(new Error('arguments must be an array of strings without NUL'));
   }
+  if (input !== undefined && typeof input !== 'string') return Promise.reject(new Error('input must be a string'));
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, {
+    const child = execFile(cmd, args, {
       cwd,
       maxBuffer,
       timeout: timeoutMs,
@@ -33,5 +34,10 @@ export function run(cmd, args, { cwd, maxBuffer = 256 * 1024 * 1024, timeoutMs =
         resolve({ stdout, stderr, code: error ? error.code : 0 });
       }
     });
+    if (input !== undefined) {
+      // A process that exits before it reads its input must not crash this one.
+      child.stdin.on('error', () => {});
+      child.stdin.end(input);
+    }
   });
 }
