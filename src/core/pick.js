@@ -159,7 +159,7 @@ function select(input, lane) {
 
 // Whether a commit on the base that is not an ancestor of the pull request's
 // merge commit reverts it: a message containing `Reverts <repo>#<n>`, or the
-// title `Revert "<the pull request's title>"`.
+// title that starts with `Revert "` followed by the pull request's title.
 function isReverted(pull, graph, repo) {
   if (!graph.has(pull.mergeCommit)) {
     throw new Unevaluable('merge-commit-not-on-base', `the merge commit of pull request #${pull.number} is not on the base`);
@@ -173,10 +173,10 @@ function isReverted(pull, graph, repo) {
     stack.push(...graph.get(sha).parents);
   }
   const body = new RegExp(`Reverts ${escape(repo)}#${pull.number}(?!\\d)`, 'i');
-  const title = `Revert "${pull.title}"`;
+  const prefix = `Revert "${pull.title}`;
   for (const commit of graph.values()) {
     if (before.has(commit.sha)) continue;
-    if (body.test(commit.message) || commit.message.split('\n')[0] === title) return true;
+    if (body.test(commit.message) || commit.message.split('\n')[0].startsWith(prefix)) return true;
   }
   return false;
 }

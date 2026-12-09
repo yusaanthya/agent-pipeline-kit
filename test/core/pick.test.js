@@ -181,7 +181,23 @@ const revertCase = (messages, extra = {}) => {
   return pick(input({ items, pulls: [merged(12, 'c', sha(2), extra)], baseLog: history(['base', 'feat: c (#12)', ...messages]) }));
 };
 
-test('pick revert: a later commit on the base with "Reverts <repo>#<n>" or the title Revert "<title>" / dependency-reverted', () => {
+test('pick revert: GitHub\'s default revert title of a squash-merged pull request, Revert "<title> (#n)" (#m) / dependency-reverted', () => {
+  const result = revertCase(['Revert "feat: c (#12)" (#13)\n\n* Revert "feat: c (#12)"\n\nThis reverts commit 0.\n']);
+  assert.deepEqual(result.skipped, [{ item: 'a', reason: 'dependency-reverted', detail: 'c' }]);
+});
+
+test('pick revert: the title rule is a prefix, so a revert of another pull request whose title starts with this title counts as a revert', () => {
+  // This pull request is "feat: c"; the reverted one was "feat: c2".
+  const result = revertCase(['Revert "feat: c2 (#20)" (#21)']);
+  assert.deepEqual(result.skipped, [{ item: 'a', reason: 'dependency-reverted', detail: 'c' }]);
+});
+
+test('pick revert: a revert of another pull request whose title is only a shorter prefix of this title does not count', () => {
+  // This pull request is "feat: c long"; the reverted one was "feat: c".
+  assert.equal(revertCase(['Revert "feat: c (#20)" (#21)'], { title: 'feat: c long' }).id, 'a');
+});
+
+test('pick revert: a later commit on the base with "Reverts <repo>#<n>" or a title starting with Revert "<title> / dependency-reverted', () => {
   for (const message of ['Revert "feat: c" (#13)\n\nReverts owner/repo#12\n', 'revert: x\n\nReverts Owner/Repo#12', 'Revert "feat: c"\n\nThis reverts commit 0.\n']) {
     const result = revertCase(['docs: y', message]);
     assert.equal(result.reason, 'empty', message);
@@ -190,7 +206,7 @@ test('pick revert: a later commit on the base with "Reverts <repo>#<n>" or the t
 });
 
 test('pick revert: another pull request number, another repository, another title, or an earlier commit / not reverted', () => {
-  for (const message of ['x\n\nReverts owner/repo#123', 'x\n\nReverts owner/other#12', 'Revert "feat: c2"', 'docs: Revert "feat: c"']) {
+  for (const message of ['x\n\nReverts owner/repo#123', 'x\n\nReverts owner/other#12', 'docs: Revert "feat: c"']) {
     assert.equal(revertCase([message]).id, 'a', message);
   }
   // The same title reverted before this pull request merged.
