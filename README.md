@@ -172,7 +172,7 @@ When no pull request needs an action, the answer is `{"action": "none", "skipped
 
 **`pick`** answers whether the run may claim, and which item:
 
-- `{"action": "stop", "reason": "<reason>", "detail": "..."}`. `claim-in-progress`: a branch with a `claude/item-` head and no pull request from it in any state, whose tip commit's committer date is under 3 hours old. `orphaned-claim`: such a branch 3 hours old or older; it is reported before a claim in progress. `open-cap`: the open pull requests with a `claude/item-` head of the repository have reached the lane's `max_open`.
+- `{"action": "stop", "reason": "<reason>", "detail": "..."}`. `claim-in-progress`: a branch with a `claude/item-` head and no pull request from it in any state, whose tip commit's committer date is under 3 hours old. `orphaned-claim`: such a branch 3 hours old or older; it is reported before a claim in progress, and both before the cap. `open-cap`: the repository's open `claude/item-` pull requests, into any base, have reached the lane's `max_open`.
 - `{"action": "item", "id": "<id>", "base": "<lane base>", "baseSha": "<sha>", "skipped": [...]}`: claim that item at that base commit.
 - `{"action": "none", "reason": "waiting" | "empty", "skipped": [...]}`. `waiting`: an unclaimed ready item is blocked only by an unmerged dependency. `empty`: no unclaimed ready item can ever be selected.
 
