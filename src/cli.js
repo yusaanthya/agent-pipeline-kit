@@ -1,13 +1,15 @@
 #!/usr/bin/env node
-// agent-pipeline-gate: evaluate | replay | backtest | check-paths | hook | merge.
+// agent-pipeline-gate: evaluate | replay | backtest | check-paths | hook | merge | tend | pick.
 import { readFile as fsReadFile, realpath } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collect as realCollect, collectPaths } from './collect/collect.js';
+import { collect as realCollect, collectPaths, collectPick, collectTend } from './collect/collect.js';
 import { makeGithub } from './collect/github.js';
 import { isRefName } from './collect/git.js';
 import { run as realRun } from './collect/proc.js';
 import { parseManifest } from './core/manifest.js';
+import { pick } from './core/pick.js';
+import { tendPulls, tendStep } from './core/tend.js';
 import { evaluate, evaluatePaths } from './core/verdict.js';
 
 const USAGE = [
@@ -17,6 +19,8 @@ const USAGE = [
   '       agent-pipeline-gate check-paths --repo OWNER/NAME --repo-dir DIR --base BRANCH --head SHA [--lane NAME] [--item ID] [--manifest FILE]',
   '       agent-pipeline-gate hook --repo-dir DIR   (PreToolUse tool-call JSON on stdin)',
   '       agent-pipeline-gate merge --repo OWNER/NAME --pr N --repo-dir DIR',
+  '       agent-pipeline-gate tend --repo OWNER/NAME --repo-dir DIR',
+  '       agent-pipeline-gate pick --repo OWNER/NAME --repo-dir DIR',
 ];
 
 const COMMANDS = {
@@ -26,6 +30,8 @@ const COMMANDS = {
   'check-paths': { required: ['repo', 'repo-dir', 'base', 'head'], optional: ['lane', 'item', 'manifest'] },
   hook: { required: ['repo-dir'], optional: [] },
   merge: { required: ['repo', 'pr', 'repo-dir'], optional: [] },
+  tend: { required: ['repo', 'repo-dir'], optional: [] },
+  pick: { required: ['repo', 'repo-dir'], optional: [] },
 };
 
 const DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/;
@@ -284,9 +290,57 @@ async function runMerge(opts, io, kit) {
   return 0;
 }
 
+// A query that failed or cannot be evaluated: no partial answer.
+const queueError = (io, kit, error, detail) => {
+  io.out(JSON.stringify({ error, detail, kit }));
+  return 1;
+};
+
+// Evaluates the open queue-lane pull requests oldest first, as `evaluate` does, and
+// answers with the first one whose verdict asks for a changing action. Writes nothing.
+async function runTend(opts, io, kit) {
+  let listed;
+  try {
+    listed = await collectTend({ repo: opts.repo, repoDir: opts['repo-dir'] }, { run: io.run });
+  } catch (error) {
+    return queueError(io, kit, 'collect-failed', String(error?.message ?? error));
+  }
+  const queue = tendPulls(listed.manifestText, opts.repo, listed.pulls);
+  if (!queue.ok) return queueError(io, kit, queue.error, queue.detail);
+  const skipped = [];
+  for (const number of queue.pulls) {
+    const { result } = await gate({ repo: opts.repo, prNumber: number, repoDir: opts['repo-dir'], callerLane: null, replay: false, manifestFile: null }, io);
+    const step = tendStep(result);
+    if (step.error !== undefined) return queueError(io, kit, step.error, `pull request #${number}: ${step.detail}`);
+    if (step.action === 'skip') {
+      skipped.push({ pr: number, verdict: result.verdict, reasons: result.reasons });
+      continue;
+    }
+    const note = step.note === undefined ? {} : { note: step.note };
+    io.out(JSON.stringify({ action: step.action, pr: number, headSha: result.headSha, verdict: result.verdict, reasons: result.reasons, ...note, skipped, kit }));
+    return 0;
+  }
+  io.out(JSON.stringify({ action: 'none', skipped, kit }));
+  return 0;
+}
+
+// Whether a run may claim, and which queue item. Writes nothing.
+async function runPick(opts, io, kit) {
+  let input;
+  try {
+    input = await collectPick({ repo: opts.repo, repoDir: opts['repo-dir'] }, { run: io.run });
+  } catch (error) {
+    return queueError(io, kit, 'collect-failed', String(error?.message ?? error));
+  }
+  const answer = pick({ ...input, repo: opts.repo, now: io.now() });
+  if (answer.error !== undefined) return queueError(io, kit, answer.error, answer.detail);
+  io.out(JSON.stringify({ ...answer, kit }));
+  return 0;
+}
+
 /**
  * @param {string[]} argv
- * @param {object} [overrides] test seams: collect, run, readFile, stdin, out, err, cliDir
+ * @param {object} [overrides] test seams: collect, run, readFile, stdin, out, err, cliDir, now
  * @returns {Promise<number>} the exit code
  */
 export async function main(argv, overrides = {}) {
@@ -302,6 +356,7 @@ export async function main(argv, overrides = {}) {
     out: (line) => process.stdout.write(`${line}\n`),
     err: (line) => process.stderr.write(`${line}\n`),
     cliDir: dirname(fileURLToPath(import.meta.url)),
+    now: () => Date.now(),
     ...overrides,
   };
   let parsed;
@@ -318,6 +373,8 @@ export async function main(argv, overrides = {}) {
   if (parsed.command === 'check-paths') return runCheckPaths(parsed.opts, io, kit);
   if (parsed.command === 'backtest') return runBacktest(parsed.opts, io, kit);
   if (parsed.command === 'merge') return runMerge(parsed.opts, io, kit);
+  if (parsed.command === 'tend') return runTend(parsed.opts, io, kit);
+  if (parsed.command === 'pick') return runPick(parsed.opts, io, kit);
   return runOne(parsed.command, parsed.opts, io, kit);
 }
 

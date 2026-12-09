@@ -272,3 +272,66 @@ test('real git: the same pull request squash-merged into its base / replay / onl
   assert.equal(capped[0].detail, '1 >= 1');
   assert.deepEqual((await fixRoundCodes('replay', 2, merged)).map((r) => r.code), ['check-failed']);
 });
+
+// `pick` and `tend` against real git: the queue folder at the lane base tip, a
+// dependency merged and then reverted on the base, and no private ref left behind.
+test('real git: a queue whose dependency was reverted on the base / pick, then tend / item d, none, no ref left', async () => {
+  const BODY = '## Goal\n\nx\n\n## Acceptance criteria\n\n- x\n\n## Out of scope\n\n- y\n';
+  const item = (id, created, deps = '') => `---\nid: ${id}\nstatus: ready\ncreated: ${created}\n${deps}---\n${BODY}`;
+  const queueManifest = JSON.parse(manifest([]));
+  queueManifest.lanes = {
+    runner: {
+      kind: 'queue', base: 'qbase', auto_merge: true, tier: { default: 'auto', strong_review: [] },
+      max_changed_lines: null, marker: 'Auto-Merged-By: runner',
+    },
+  };
+  sh('checkout', '-q', 'main');
+  sh('checkout', '-q', '-B', 'qtrust');
+  put('.agent-line/manifest.json', JSON.stringify(queueManifest));
+  sh('commit', '-q', '-am', 'queue manifest');
+  sh('push', '-q', '-f', 'origin', 'qtrust');
+  sh('checkout', '-q', '-B', 'qbase', 'main');
+  put('.agent-line/queue/.gitkeep', '');
+  put('.agent-line/queue/a.md', item('a', '2026-11-01T00:00:00Z', 'dependsOn: [c]\n'));
+  put('.agent-line/queue/c.md', item('c', '2026-11-02T00:00:00Z'));
+  put('.agent-line/queue/d.md', item('d', '2026-11-03T00:00:00+08:00'));
+  sh('add', '-A');
+  sh('commit', '-q', '-m', 'queue');
+  put('docs/c.md', 'c\n');
+  sh('add', '-A');
+  sh('commit', '-q', '-m', 'feat: c (#4)');
+  const mergeCommit = sh('rev-parse', 'HEAD');
+  sh('revert', '--no-edit', 'HEAD');
+  sh('commit', '-q', '--amend', '-m', 'Revert "feat: c" (#5)\n\nReverts owner/repo#4');
+  sh('push', '-q', '-f', 'origin', 'qbase');
+  const tip = sh('rev-parse', 'HEAD');
+  const rest = {
+    '/repos/owner/repo': { default_branch: 'qtrust' },
+    '/repos/owner/repo/pulls?state=all': [{
+      number: 4, state: 'closed', title: 'feat: c', head: { ref: 'claude/item-c', repo: { full_name: 'owner/repo' } }, base: { ref: 'qbase' },
+      created_at: '2026-11-20T00:00:00Z', merged_at: '2026-11-20T01:00:00Z', merge_commit_sha: mergeCommit,
+    }],
+    '/repos/owner/repo/pulls?state=open': [],
+    '/repos/owner/repo/branches': [{ name: 'qbase', commit: { sha: tip } }],
+  };
+  const run = async (cmd, args, options) => {
+    if (cmd === 'git') return realRun(cmd, args, options);
+    const path = args[args.length - 1].replace(/[?&]per_page=100&page=1$/, '');
+    assert.ok(Object.hasOwn(rest, path), `no canned reply for ${path}`);
+    return { stdout: Buffer.from(JSON.stringify(rest[path])), stderr: Buffer.alloc(0), code: 0 };
+  };
+  const answers = [];
+  for (const command of ['pick', 'tend']) {
+    const out = [];
+    const code = await main([command, '--repo', 'owner/repo', '--repo-dir', work], { run, now: () => Date.parse('2026-12-09T12:00:00Z'), out: (line) => out.push(line), err: () => {} });
+    assert.equal(code, 0, out[0]);
+    answers.push(JSON.parse(out[0]));
+  }
+  const [picked, tended] = answers;
+  assert.equal(picked.action, 'item');
+  assert.equal(picked.id, 'd');
+  assert.equal(picked.baseSha, tip);
+  assert.deepEqual(picked.skipped, [{ item: 'a', reason: 'dependency-reverted', detail: 'c' }]);
+  assert.equal(tended.action, 'none');
+  assert.equal(sh('for-each-ref', 'refs/agent-pipeline-kit'), '');
+});
