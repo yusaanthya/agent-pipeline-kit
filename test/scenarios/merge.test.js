@@ -52,7 +52,7 @@ test('merge: clean pull request, kit is the pinned commit / the write is made / 
   assert.deepEqual(args, ['api', '--method', 'PUT', '-H', 'Accept: application/vnd.github+json', '-H', 'Content-Type: application/json',
     `/repos/${REPO}/pulls/7/merge`, '--input', '-']);
   assert.deepEqual(JSON.parse(options.input), {
-    merge_method: 'squash', sha: SHAS.HEAD, commit_title: '@ add "x"', commit_message: 'Auto-Merged-By: test-runner',
+    merge_method: 'squash', sha: SHAS.HEAD, commit_title: '@ add "x" (#7)', commit_message: 'Auto-Merged-By: test-runner',
   });
   assert.ok(!args.some((a) => a === '-f' || a === '-F' || a.includes('@ add')));
   assert.equal(result.verdict, 'merge');
@@ -192,7 +192,7 @@ test('merge: title has a caller lane prefix / the command writes that lane marke
     assert.equal(result.lane, lane);
     assert.equal(puts.length, 1);
     assert.equal(JSON.parse(puts[0].options.input).commit_message, marker);
-    assert.equal(JSON.parse(puts[0].options.input).commit_title, title);
+    assert.equal(JSON.parse(puts[0].options.input).commit_title, `${title} (#7)`);
   }
 });
 
