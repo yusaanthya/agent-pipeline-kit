@@ -130,8 +130,12 @@ export function makeWorld(over = {}) {
       case 'log':
         // The first-parent log of fix rounds has its own reply, which a scenario can make fail.
         if (a.includes('--first-parent')) return reply(over.firstParentLog ?? '', over.firstParentLogCode ?? 0, over.firstParentLogCode ? 'fatal: bad revision' : '');
+        // The history of the lane base that `pick` reads.
+        if (a.includes('-z')) return reply(over.baseLog ?? `${BASE}\nbase\n\0`);
         return reply(log);
       case 'rev-list': return reply(over.revList ?? `${TRUST}\n`);
+      // The queue folder that `pick` lists.
+      case 'ls-tree': return reply(over.lsTree ?? '');
       case 'update-ref': return reply();
       default: throw new Error(`unexpected git command ${a.join(' ')}`);
     }

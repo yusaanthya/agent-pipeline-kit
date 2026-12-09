@@ -1,6 +1,6 @@
 // Git commands use argument arrays. They leave the worktree untouched and read
 // pull request blobs as data.
-import { parseNumstat, parseRawDiff } from './parse.js';
+import { parseLogGraph, parseLsTree, parseNumstat, parseRawDiff } from './parse.js';
 
 const SHA = /^[0-9a-f]{40}$/;
 const REF = /^[A-Za-z0-9._/-]+$/;
@@ -77,6 +77,18 @@ export function makeGit(run, repoDir) {
     },
     async firstParentLog(mergeBase, head) {
       return (await ok(['log', '--first-parent', '--format=%B', `${mergeBase}..${head}`])).stdout.toString('utf8');
+    },
+    // The entries directly in the folder `dir` of `rev`: name, type and object id.
+    async listTree(rev, dir) {
+      const prefix = `${dir}/`;
+      return parseLsTree((await ok(['ls-tree', '-z', '--full-tree', rev, '--', prefix])).stdout).map((entry) => {
+        if (!entry.path.startsWith(prefix)) throw new Error('git ls-tree returned a path outside the folder');
+        return { name: entry.path.slice(prefix.length), type: entry.type, sha: entry.sha };
+      });
+    },
+    // Every commit reachable from `ref`, with its parents and its message.
+    async logGraph(ref) {
+      return parseLogGraph((await ok(['log', '-z', '--format=%H %P%n%B', ref, '--'])).stdout);
     },
     async deleteRef(ref) {
       try {

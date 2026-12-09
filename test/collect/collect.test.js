@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { collect } from '../../src/collect/collect.js';
+import { collect, collectPick, collectTend } from '../../src/collect/collect.js';
 import { evaluate } from '../../src/core/verdict.js';
 import { makeWorld, SHAS } from '../support/fake-world.js';
 
@@ -590,4 +590,95 @@ test('collect content C2: a sections_only change inside a listed body collects t
   const input = await collect(opts(), deps(world));
   assert.deepEqual(Object.keys(input.contents), ['docs/m.md']);
   assert.ok(!evaluate(input).reasons.some((r) => r.code === 'rule-sections' || r.code === 'content-missing'));
+});
+
+// `tend` and `pick` read the manifest of the default branch, pull request lists and, for `pick`, the queue at the base tip.
+const queueOpts = { repo: 'owner/repo', repoDir: '/work/clone' };
+const listed = (number, ref, extra = {}) => ({
+  number, state: 'open', title: `feat: ${ref}`, head: { ref, repo: { full_name: 'owner/repo' } }, base: { ref: 'main' },
+  created_at: '2026-11-10T10:00:00Z', merged_at: null, merge_commit_sha: null, ...extra,
+});
+
+test('collectTend: the manifest of the fetched default branch and the open pull requests, GET only', async () => {
+  const world = makeWorld({ rest: { '/repos/owner/repo/pulls?state=open': [listed(3, 'claude/item-a')] } });
+  const result = await collectTend(queueOpts, deps(world));
+  assert.equal(JSON.parse(result.manifestText).lanes.runner.kind, 'queue');
+  assert.deepEqual(result.pulls, [{
+    number: 3, state: 'open', headRef: 'claude/item-a', headRepo: 'owner/repo', baseRef: 'main', title: 'feat: claude/item-a',
+    createdAt: '2026-11-10T10:00:00Z', mergedAt: null, mergeCommit: null,
+  }]);
+  const fetch = gitCalls(world).find((c) => c.args[2] === 'fetch');
+  assert.deepEqual(fetch.args.slice(2), ['fetch', '--no-tags', '--quiet', 'origin', `+refs/heads/main:${world.ns}/trust`]);
+  for (const call of world.calls.filter((c) => c.cmd === 'gh')) assert.deepEqual(call.args.slice(0, 3), ['api', '--method', 'GET']);
+});
+
+test('collectTend: leaves no ref behind, also after a failed query', async () => {
+  for (const rest of [{}, { '/repos/owner/repo/pulls?state=open': { not: 'a list' } }]) {
+    const world = makeWorld({ rest });
+    const run = collectTend(queueOpts, deps(world));
+    if (Object.keys(rest).length === 0) await run; else await assert.rejects(run);
+    const deleted = gitCalls(world).filter((c) => c.args[2] === 'update-ref').map((c) => c.args[4]);
+    assert.ok(deleted.includes(`${world.ns}/trust`));
+  }
+});
+
+const ITEM_SHA = '3'.repeat(40);
+const KEEP_SHA = '4'.repeat(40);
+const TIP = '5'.repeat(40);
+const pickWorld = ({ rest, ...over } = {}) => makeWorld({
+  lsTree: `100644 blob ${ITEM_SHA}\t.agent-line/queue/a.md\x00100644 blob ${KEEP_SHA}\t.agent-line/queue/.gitkeep\x00040000 tree ${KEEP_SHA}\t.agent-line/queue/old\0`,
+  blobs: { [ITEM_SHA]: '---\nid: a\n---\n' },
+  baseLog: `${SHAS.BASE} ${SHAS.MB}\nfeat: x (#2)\n\0${SHAS.MB}\nbase\n\0`,
+  rest: {
+    '/repos/owner/repo/pulls?state=all': [listed(2, 'claude/item-b', { state: 'closed', merged_at: '2026-11-11T00:00:00Z', merge_commit_sha: SHAS.BASE })],
+    '/repos/owner/repo/branches': [{ name: 'main', commit: { sha: SHAS.BASE } }, { name: 'claude/item-b', commit: { sha: SHAS.HEAD } }, { name: 'claude/item-c', commit: { sha: TIP } }],
+    [`/repos/owner/repo/commits/${TIP}`]: { sha: TIP, commit: { committer: { date: '2026-12-09T10:00:00Z' } } },
+    ...rest,
+  },
+  ...over,
+});
+
+test('collectPick: the queue folder at the base tip, the lists, the claim dates and the base history, GET only', async () => {
+  const world = pickWorld();
+  const result = await collectPick(queueOpts, deps(world));
+  assert.deepEqual(result.base, { ref: 'main', sha: SHAS.BASE });
+  assert.deepEqual(result.entries, [
+    { name: 'a.md', type: 'blob', text: '---\nid: a\n---\n' },
+    { name: '.gitkeep', type: 'blob', text: null },
+    { name: 'old', type: 'tree', text: null },
+  ]);
+  assert.deepEqual(result.branches.map((b) => b.name), ['main', 'claude/item-b', 'claude/item-c']);
+  assert.deepEqual(result.pulls.map((p) => [p.number, p.mergeCommit]), [[2, SHAS.BASE]]);
+  // Only the claim branch without a pull request has its date read.
+  assert.deepEqual(result.claimDates, { 'claude/item-c': '2026-12-09T10:00:00Z' });
+  assert.ok(!ghPaths(world).some((p) => p.includes(`/commits/${SHAS.HEAD}`)));
+  assert.deepEqual(result.baseLog.map((c) => [c.sha, c.parents]), [[SHAS.BASE, [SHAS.MB]], [SHAS.MB, []]]);
+  const git = gitCalls(world).map((c) => c.args.slice(2));
+  assert.deepEqual(git.find((a) => a[0] === 'ls-tree'), ['ls-tree', '-z', '--full-tree', SHAS.BASE, '--', '.agent-line/queue/']);
+  assert.deepEqual(git.find((a) => a[0] === 'log'), ['log', '-z', '--format=%H %P%n%B', `${world.ns}/base`, '--']);
+  assert.deepEqual(git.filter((a) => a[0] === 'fetch').map((a) => a.slice(4)), [[`+refs/heads/main:${world.ns}/trust`], [`+refs/heads/main:${world.ns}/base`]]);
+  // Only the item file is read; nothing is checked out.
+  assert.deepEqual(git.filter((a) => a[0] === 'cat-file' && a[1] === 'blob' && !a[2].includes(':')).map((a) => a[2]), [ITEM_SHA]);
+  for (const a of git) assert.ok(!['checkout', 'switch', 'merge', 'pull', 'reset', 'clone', 'worktree', 'push'].includes(a[0]), a[0]);
+  for (const call of world.calls.filter((c) => c.cmd === 'gh')) assert.deepEqual(call.args.slice(0, 3), ['api', '--method', 'GET']);
+});
+
+test('collectPick: leaves no ref behind, also after a failed query', async () => {
+  for (const rest of [{}, { [`/repos/owner/repo/commits/${TIP}`]: { commit: {} } }]) {
+    const world = pickWorld({ rest });
+    const run = collectPick(queueOpts, deps(world));
+    if (Object.keys(rest).length === 0) await run; else await assert.rejects(run, /committer date/);
+    const deleted = gitCalls(world).filter((c) => c.args[2] === 'update-ref').map((c) => c.args[4]);
+    assert.deepEqual(deleted.sort(), [`${world.ns}/base`, `${world.ns}/head`, `${world.ns}/trust`]);
+  }
+});
+
+test('collectPick: a manifest without a queue lane / only the manifest is read', async () => {
+  const caller = JSON.stringify({
+    schema: 1, kit: 'a'.repeat(40), checks: ['check'], codex_clean: 'no_blocking', hold_paths: [],
+    lanes: { nightly: { kind: 'caller', base: 'main', auto_merge: true, tier: { default: 'auto', strong_review: [] }, max_changed_lines: null, marker: 'Auto-Merged-By: n' } },
+  });
+  const world = pickWorld({ blobs: { [`${'refs/agent-pipeline-kit/4242'}/trust:.agent-line/manifest.json`]: caller } });
+  assert.deepEqual(await collectPick(queueOpts, deps(world)), { manifestText: caller });
+  assert.equal(gitCalls(world).filter((c) => c.args[2] === 'fetch').length, 1);
 });

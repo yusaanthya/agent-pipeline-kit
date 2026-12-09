@@ -79,3 +79,31 @@ export function parseNumstat(buffer) {
     };
   });
 }
+
+const LS_TREE_META = /^(\d{6}) ([a-z]+) ([0-9a-f]{40})\t/;
+const SHA = /^[0-9a-f]{40}$/;
+
+/**
+ * @param {Buffer} buffer output of `git ls-tree -z`
+ */
+export function parseLsTree(buffer) {
+  return fields(buffer).map((record) => {
+    const match = LS_TREE_META.exec(record.toString('latin1'));
+    if (!match) throw new Error(`unexpected git ls-tree record: ${record.toString('latin1').slice(0, 80)}`);
+    const [whole, mode, type, sha] = match;
+    return { mode, type, sha, ...decodePath(record.subarray(Buffer.byteLength(whole, 'latin1'))) };
+  });
+}
+
+/**
+ * @param {Buffer} buffer output of `git log -z --format=%H %P%n%B`
+ */
+export function parseLogGraph(buffer) {
+  return fields(buffer).map((record) => {
+    const text = record.toString('utf8');
+    const newline = text.indexOf('\n');
+    const header = (newline === -1 ? text : text.slice(0, newline)).trim().split(' ');
+    if (!header.every((s) => SHA.test(s))) throw new Error(`unexpected git log record: ${text.slice(0, 80)}`);
+    return { sha: header[0], parents: header.slice(1), message: newline === -1 ? '' : text.slice(newline + 1) };
+  });
+}
