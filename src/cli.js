@@ -278,7 +278,7 @@ async function runMerge(opts, io, kit) {
   let response;
   try {
     response = await makeGithub(io.run).mergePull(opts.repo, Number(opts.pr), {
-      method, sha: expectedHeadSha, title: input.pr.title, message: commitMessage,
+      method, sha: expectedHeadSha, title: `${input.pr.title} (#${Number(opts.pr)})`, message: commitMessage,
     });
   } catch (error) {
     return refuse({ reason: 'merge-failed', detail: String(error?.message ?? error) });
