@@ -24,7 +24,7 @@ export function readMergeField(text) {
 }
 
 const ITEM_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const STATUS = /^[a-z]+$/;
+const STATUS = /^[a-z]+(-[a-z]+)*$/;
 const CREATED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 const KEY_LINE = /^([A-Za-z_][A-Za-z0-9_-]*):(.*)$/;
 const HEADINGS = Object.freeze(['## Goal', '## Acceptance criteria', '## Out of scope']);
@@ -76,7 +76,7 @@ export function parseItem(name, text) {
   if (id === undefined || !ITEM_ID.test(id)) return bad('id: missing or invalid');
   if (name !== `${id}.md`) return bad('id: differs from the file name');
   const status = fields.get('status');
-  if (status === undefined || !STATUS.test(status)) return bad('status: missing or not one lowercase word');
+  if (status === undefined || !STATUS.test(status)) return bad('status: missing or not lowercase words joined by hyphens');
   const created = fields.get('created');
   if (created === undefined || !CREATED.test(created) || Number.isNaN(Date.parse(created))) return bad('created: missing or not an ISO 8601 time');
   let dependsOn = [];

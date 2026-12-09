@@ -59,7 +59,7 @@ test('parseItem: dependsOn as a flow list with quotes, without quotes and empty'
 });
 
 test('parseItem: statuses seen in real files, merge values and other keys', () => {
-  for (const status of ['ready', 'done', 'hold']) {
+  for (const status of ['ready', 'done', 'hold', 'needs-art']) {
     assert.equal(parseItem('a-b.md', itemText(FRONT.replace('ready', status))).item.status, status);
   }
   assert.equal(parseItem('a-b.md', itemText(`${FRONT}\nmerge: runner`)).item.merge, 'runner');
@@ -89,6 +89,8 @@ const invalidItems = [
   ['no status', 'a-b.md', itemText(FRONT.replace('status: ready\n', ''))],
   ['a status of two words', 'a-b.md', itemText(FRONT.replace('ready', 'ready now'))],
   ['an uppercase status', 'a-b.md', itemText(FRONT.replace('ready', 'Ready'))],
+  ['a status with an empty hyphen group', 'a-b.md', itemText(FRONT.replace('ready', 'needs--art'))],
+  ['a status with a digit', 'a-b.md', itemText(FRONT.replace('ready', 'needs-art2'))],
   ['no created', 'a-b.md', itemText(FRONT.replace('\ncreated: 2026-11-16T22:10:00+08:00', ''))],
   ['created without a time', 'a-b.md', itemText(FRONT.replace('2026-11-16T22:10:00+08:00', '2026-11-16'))],
   ['created without a zone', 'a-b.md', itemText(FRONT.replace('2026-11-16T22:10:00+08:00', '2026-11-16T22:10:00'))],

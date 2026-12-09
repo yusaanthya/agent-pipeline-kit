@@ -87,7 +87,7 @@ test('pick: the earliest created as an instant, then the id / item with the base
   assert.deepEqual(pick(input({ items })), { action: 'item', id: 'a', base: 'main', baseSha: BASE_SHA, skipped: [] });
 });
 
-test('pick: claimed items, by a branch or by a pull request in any state, and items not ready are not selected; a fork does not claim', () => {
+test('pick: claimed items, by a branch or by a pull request in any state, and items not ready (a hyphenated status included) are not selected; a fork does not claim', () => {
   const items = {
     a: itemText('a', { created: '2026-11-01T00:00:00Z' }),
     b: itemText('b', { created: '2026-11-02T00:00:00Z' }),
@@ -95,6 +95,7 @@ test('pick: claimed items, by a branch or by a pull request in any state, and it
     d: itemText('d', { created: '2026-11-04T00:00:00Z', status: 'hold' }),
     e: itemText('e', { created: '2026-11-05T00:00:00Z', status: 'done' }),
     f: itemText('f', { created: '2026-11-06T00:00:00Z' }),
+    g: itemText('g', { created: '2026-11-01T12:00:00Z', status: 'needs-art' }),
   };
   const pulls = [open(1, 'b'), pull(2, 'c'), open(3, 'f', { headRepo: 'someone/repo' })];
   assert.equal(pick(input({ items, branches: [branch('a')], pulls: [...pulls, pull(4, 'a')] })).id, 'f');
