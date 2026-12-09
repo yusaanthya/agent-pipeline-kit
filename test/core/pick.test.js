@@ -187,10 +187,11 @@ test('pick revert: GitHub\'s default revert title of a squash-merged pull reques
   assert.deepEqual(result.skipped, [{ item: 'a', reason: 'dependency-reverted', detail: 'c' }]);
 });
 
-test('pick revert: the title rule is a prefix, so a revert of another pull request whose title starts with this title counts as a revert', () => {
-  // This pull request is "feat: c"; the reverted one was "feat: c2".
-  const result = revertCase(['Revert "feat: c2 (#20)" (#21)']);
-  assert.deepEqual(result.skipped, [{ item: 'a', reason: 'dependency-reverted', detail: 'c' }]);
+test('pick revert: a revert of another pull request whose title only starts with this title does not count', () => {
+  // This pull request is "feat: c"; the reverted ones were "feat: c2" and "feat: c d".
+  for (const message of ['Revert "feat: c2 (#20)" (#21)', 'Revert "feat: c2"', 'Revert "feat: c d (#20)" (#21)']) {
+    assert.equal(revertCase([message]).id, 'a', message);
+  }
 });
 
 test('pick revert: a revert of another pull request whose title is only a shorter prefix of this title does not count', () => {
@@ -198,7 +199,7 @@ test('pick revert: a revert of another pull request whose title is only a shorte
   assert.equal(revertCase(['Revert "feat: c (#20)" (#21)'], { title: 'feat: c long' }).id, 'a');
 });
 
-test('pick revert: a later commit on the base with "Reverts <repo>#<n>" or a title starting with Revert "<title> / dependency-reverted', () => {
+test('pick revert: a later commit on the base with "Reverts <repo>#<n>" or a title starting with Revert "<title>" / dependency-reverted', () => {
   for (const message of ['Revert "feat: c" (#13)\n\nReverts owner/repo#12\n', 'revert: x\n\nReverts Owner/Repo#12', 'Revert "feat: c"\n\nThis reverts commit 0.\n']) {
     const result = revertCase(['docs: y', message]);
     assert.equal(result.reason, 'empty', message);
