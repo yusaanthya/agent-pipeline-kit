@@ -335,3 +335,62 @@ test('real git: a queue whose dependency was reverted on the base / pick, then t
   assert.equal(tended.action, 'none');
   assert.equal(sh('for-each-ref', 'refs/agent-pipeline-kit'), '');
 });
+
+// A shallow clone of the base: the dependency's merge commit is older than the
+// clone's history, so `pick` must deepen the base before it reads the history.
+test('real git: a shallow clone whose dependency merged before the shallow boundary / pick / the dependent item, no ref left', async () => {
+  const BODY = '## Goal\n\nx\n\n## Acceptance criteria\n\n- x\n\n## Out of scope\n\n- y\n';
+  const item = (id, deps = '') => `---\nid: ${id}\nstatus: ready\ncreated: 2026-11-01T00:00:00Z\n${deps}---\n${BODY}`;
+  const queueManifest = JSON.parse(manifest([]));
+  queueManifest.lanes = {
+    runner: {
+      kind: 'queue', base: 'sbase', auto_merge: true, tier: { default: 'auto', strong_review: [] },
+      max_changed_lines: null, marker: 'Auto-Merged-By: runner',
+    },
+  };
+  sh('checkout', '-q', 'main');
+  sh('checkout', '-q', '-B', 'strust');
+  put('.agent-line/manifest.json', JSON.stringify(queueManifest));
+  sh('commit', '-q', '-am', 'queue manifest');
+  sh('push', '-q', '-f', 'origin', 'strust');
+  sh('checkout', '-q', '-B', 'sbase', 'main');
+  put('docs/c.md', 'c\n');
+  sh('add', '-A');
+  sh('commit', '-q', '-m', 'feat: c (#6)');
+  const mergeCommit = sh('rev-parse', 'HEAD');
+  for (const n of [1, 2]) {
+    put(`docs/later-${n}.md`, `${n}\n`);
+    sh('add', '-A');
+    sh('commit', '-q', '-m', `docs: later ${n}`);
+  }
+  put('.agent-line/queue/a.md', item('a', 'dependsOn: [c]\n'));
+  put('.agent-line/queue/c.md', item('c'));
+  sh('add', '-A');
+  sh('commit', '-q', '-m', 'queue');
+  sh('push', '-q', '-f', 'origin', 'sbase');
+  const shallow = join(root, 'shallow');
+  execFileSync('git', ['clone', '-q', '--depth', '1', '--branch', 'sbase', `file://${join(root, 'origin.git')}`, shallow]);
+  const inShallow = (...args) => execFileSync('git', args, { cwd: shallow, encoding: 'utf8' }).trim();
+  assert.equal(inShallow('rev-parse', '--is-shallow-repository'), 'true');
+  const rest = {
+    '/repos/owner/repo': { default_branch: 'strust' },
+    '/repos/owner/repo/pulls?state=all': [{
+      number: 6, state: 'closed', title: 'feat: c', head: { ref: 'claude/item-c', repo: { full_name: 'owner/repo' } }, base: { ref: 'sbase' },
+      created_at: '2026-11-20T00:00:00Z', merged_at: '2026-11-20T01:00:00Z', merge_commit_sha: mergeCommit,
+    }],
+    '/repos/owner/repo/branches': [{ name: 'sbase', commit: { sha: sh('rev-parse', 'HEAD') } }],
+  };
+  const run = async (cmd, args, options) => {
+    if (cmd === 'git') return realRun(cmd, args, options);
+    const path = args[args.length - 1].replace(/[?&]per_page=100&page=1$/, '');
+    assert.ok(Object.hasOwn(rest, path), `no canned reply for ${path}`);
+    return { stdout: Buffer.from(JSON.stringify(rest[path])), stderr: Buffer.alloc(0), code: 0 };
+  };
+  const out = [];
+  const code = await main(['pick', '--repo', 'owner/repo', '--repo-dir', shallow], { run, now: () => Date.parse('2026-12-09T12:00:00Z'), out: (line) => out.push(line), err: () => {} });
+  const result = JSON.parse(out[0]);
+  assert.equal(code, 0, out[0]);
+  assert.equal(result.action, 'item');
+  assert.equal(result.id, 'a');
+  assert.equal(inShallow('for-each-ref', 'refs/agent-pipeline-kit'), '');
+});

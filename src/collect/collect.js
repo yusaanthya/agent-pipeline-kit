@@ -361,7 +361,8 @@ export async function collectPick(options, deps) {
     if (!queue.ok) return { manifestText };
     const base = queue.lane.base;
     need(isRefName(base), `invalid ref name for the lane base: ${JSON.stringify(base)}`);
-    await git.fetch([`+refs/heads/${base}:${refs.base}`]);
+    // A shallow clone is deepened, so that the base history holds every merge commit.
+    await git.fetch([`+refs/heads/${base}:${refs.base}`], { unshallow: await git.isShallow() });
     const baseSha = await git.resolve(refs.base);
 
     // The queue folder at the base tip; only item files are read.

@@ -663,6 +663,15 @@ test('collectPick: the queue folder at the base tip, the lists, the claim dates 
   for (const call of world.calls.filter((c) => c.cmd === 'gh')) assert.deepEqual(call.args.slice(0, 3), ['api', '--method', 'GET']);
 });
 
+test('collectPick: a shallow clone / the base is fetched with --unshallow into the same ref; a full clone / without it', async () => {
+  for (const shallow of [true, false]) {
+    const world = pickWorld({ shallow });
+    await collectPick(queueOpts, deps(world));
+    const base = gitCalls(world).map((c) => c.args.slice(2)).filter((a) => a[0] === 'fetch')[1];
+    assert.deepEqual(base, ['fetch', '--no-tags', '--quiet', ...(shallow ? ['--unshallow'] : []), 'origin', `+refs/heads/main:${world.ns}/base`]);
+  }
+});
+
 test('collectPick: leaves no ref behind, also after a failed query', async () => {
   for (const rest of [{}, { [`/repos/owner/repo/commits/${TIP}`]: { commit: {} } }]) {
     const world = pickWorld({ rest });

@@ -114,6 +114,7 @@ export function makeWorld(over = {}) {
     switch (a[0]) {
       case 'fetch': return reply('', over.fetchCode ?? 0);
       case 'rev-parse': {
+        if (a[1] === '--is-shallow-repository') return reply(over.shallow ? 'true\n' : 'false\n');
         const ref = a[a.length - 1].replace(/\^\{commit\}$/, '');
         return refs[ref] ? reply(`${refs[ref]}\n`) : reply('', 1);
       }

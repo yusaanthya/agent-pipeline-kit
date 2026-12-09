@@ -32,8 +32,13 @@ export function makeGit(run, repoDir) {
   }
 
   return {
-    async fetch(refspecs) {
-      await ok(['fetch', '--no-tags', '--quiet', 'origin', ...refspecs], { timeoutMs: 300_000 });
+    async fetch(refspecs, { unshallow = false } = {}) {
+      await ok(['fetch', '--no-tags', '--quiet', ...(unshallow ? ['--unshallow'] : []), 'origin', ...refspecs], { timeoutMs: 300_000 });
+    },
+    async isShallow() {
+      const out = text(await ok(['rev-parse', '--is-shallow-repository']));
+      if (out !== 'true' && out !== 'false') throw new Error('git rev-parse --is-shallow-repository returned an unexpected value');
+      return out === 'true';
     },
     resolve: (ref) => sha(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]),
     mergeBase: (a, b) => sha(['merge-base', a, b]),
