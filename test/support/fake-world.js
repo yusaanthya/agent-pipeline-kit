@@ -114,6 +114,7 @@ export function makeWorld(over = {}) {
     switch (a[0]) {
       case 'fetch': return reply('', over.fetchCode ?? 0);
       case 'rev-parse': {
+        if (a[1] === '--is-shallow-repository') return reply(over.shallow ? 'true\n' : 'false\n');
         const ref = a[a.length - 1].replace(/\^\{commit\}$/, '');
         return refs[ref] ? reply(`${refs[ref]}\n`) : reply('', 1);
       }
@@ -130,8 +131,12 @@ export function makeWorld(over = {}) {
       case 'log':
         // The first-parent log of fix rounds has its own reply, which a scenario can make fail.
         if (a.includes('--first-parent')) return reply(over.firstParentLog ?? '', over.firstParentLogCode ?? 0, over.firstParentLogCode ? 'fatal: bad revision' : '');
+        // The history of the lane base that `pick` reads.
+        if (a.includes('-z')) return reply(over.baseLog ?? `${BASE}\nbase\n\0`);
         return reply(log);
       case 'rev-list': return reply(over.revList ?? `${TRUST}\n`);
+      // The queue folder that `pick` lists.
+      case 'ls-tree': return reply(over.lsTree ?? '');
       case 'update-ref': return reply();
       default: throw new Error(`unexpected git command ${a.join(' ')}`);
     }

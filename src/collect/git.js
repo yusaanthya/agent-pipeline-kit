@@ -1,6 +1,6 @@
 // Git commands use argument arrays. They leave the worktree untouched and read
 // pull request blobs as data.
-import { parseNumstat, parseRawDiff } from './parse.js';
+import { parseLogGraph, parseLsTree, parseNumstat, parseRawDiff } from './parse.js';
 
 const SHA = /^[0-9a-f]{40}$/;
 const REF = /^[A-Za-z0-9._/-]+$/;
@@ -32,8 +32,13 @@ export function makeGit(run, repoDir) {
   }
 
   return {
-    async fetch(refspecs) {
-      await ok(['fetch', '--no-tags', '--quiet', 'origin', ...refspecs], { timeoutMs: 300_000 });
+    async fetch(refspecs, { unshallow = false } = {}) {
+      await ok(['fetch', '--no-tags', '--quiet', ...(unshallow ? ['--unshallow'] : []), 'origin', ...refspecs], { timeoutMs: 300_000 });
+    },
+    async isShallow() {
+      const out = text(await ok(['rev-parse', '--is-shallow-repository']));
+      if (out !== 'true' && out !== 'false') throw new Error('git rev-parse --is-shallow-repository returned an unexpected value');
+      return out === 'true';
     },
     resolve: (ref) => sha(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]),
     mergeBase: (a, b) => sha(['merge-base', a, b]),
@@ -77,6 +82,18 @@ export function makeGit(run, repoDir) {
     },
     async firstParentLog(mergeBase, head) {
       return (await ok(['log', '--first-parent', '--format=%B', `${mergeBase}..${head}`])).stdout.toString('utf8');
+    },
+    // The entries directly in the folder `dir` of `rev`: name, type and object id.
+    async listTree(rev, dir) {
+      const prefix = `${dir}/`;
+      return parseLsTree((await ok(['ls-tree', '-z', '--full-tree', rev, '--', prefix])).stdout).map((entry) => {
+        if (!entry.path.startsWith(prefix)) throw new Error('git ls-tree returned a path outside the folder');
+        return { name: entry.path.slice(prefix.length), type: entry.type, sha: entry.sha };
+      });
+    },
+    // Every commit reachable from `ref`, with its parents and its message.
+    async logGraph(ref) {
+      return parseLogGraph((await ok(['log', '-z', '--format=%H %P%n%B', ref, '--'])).stdout);
     },
     async deleteRef(ref) {
       try {

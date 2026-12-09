@@ -101,7 +101,7 @@ function checkLane(name, lane, errors) {
     errors.push(`${where}: must be an object`);
     return;
   }
-  checkKeys(lane, ['kind', 'base', 'auto_merge', 'tier', 'max_changed_lines', 'marker'], ['freeze_while_open', 'title_prefix', 'max_review_requests', 'max_fix_rounds'], where, errors);
+  checkKeys(lane, ['kind', 'base', 'auto_merge', 'tier', 'max_changed_lines', 'marker'], ['freeze_while_open', 'title_prefix', 'max_review_requests', 'max_fix_rounds', 'max_open'], where, errors);
   if (Object.hasOwn(lane, 'kind') && lane.kind !== 'queue' && lane.kind !== 'caller') {
     errors.push(`${where}.kind: must be "queue" or "caller"`);
   }
@@ -148,6 +148,10 @@ function checkLane(name, lane, errors) {
     if (n !== null && !(Number.isSafeInteger(n) && n > 0)) {
       errors.push(`${where}.max_fix_rounds: must be a positive integer or null`);
     }
+  }
+  if (Object.hasOwn(lane, 'max_open')) {
+    const n = lane.max_open;
+    if (!(Number.isSafeInteger(n) && n > 0)) errors.push(`${where}.max_open: must be a positive integer`);
   }
   if (Object.hasOwn(lane, 'freeze_while_open')) {
     const freeze = lane.freeze_while_open;

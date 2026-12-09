@@ -3,6 +3,8 @@
 import { CONTENT_MAX_BYTES, HALT_LABEL, QUEUE_BRANCH, QUEUE_DIR } from '../core/constants.js';
 import { contentTargets } from '../core/content.js';
 import { parseManifest } from '../core/manifest.js';
+import { claimsWithoutPull } from '../core/pick.js';
+import { isItemFile, queueLane } from '../core/queue.js';
 import { isRefName, makeGit } from './git.js';
 import { makeGithub } from './github.js';
 
@@ -290,5 +292,100 @@ export async function collectPaths(options, deps) {
     const mergeBase = await git.mergeBase(baseSha, head);
     const { files, contents } = await readChanges(git, mergeBase, head, manifestText);
     return { manifestText, base: { ref: base, sha: baseSha }, mergeBase, lane, item, files, contents };
+  });
+}
+
+// A pull request of a list, with the fields `tend` and `pick` read.
+function listedPull(p) {
+  need(Number.isSafeInteger(p?.number) && p.number > 0, 'the API returned an invalid pull request number');
+  need(typeof p.head?.ref === 'string' && typeof p.base?.ref === 'string', 'the API returned a pull request without branches');
+  need(typeof p.created_at === 'string' && !Number.isNaN(Date.parse(p.created_at)), 'the API returned an invalid creation time');
+  return {
+    number: p.number,
+    state: p.state,
+    headRef: p.head.ref,
+    headRepo: p.head.repo?.full_name ?? '',
+    baseRef: p.base.ref,
+    title: typeof p.title === 'string' ? p.title : '',
+    createdAt: p.created_at,
+    mergedAt: p.merged_at ?? null,
+    mergeCommit: p.merge_commit_sha ?? null,
+  };
+}
+
+function checkOptions({ repo, repoDir }) {
+  need(typeof repo === 'string' && REPO.test(repo) && !repo.split('/').some((part) => part === '.' || part === '..'), 'invalid repository name');
+  need(typeof repoDir === 'string' && repoDir !== '' && !repoDir.includes('\0'), 'invalid repository directory');
+}
+
+// Fetches the default branch into the trust ref and reads the manifest from it.
+async function trustedManifest(repo, gh, git, refs, state) {
+  const defaultBranch = (await gh.get(`/repos/${repo}`))?.default_branch;
+  need(isRefName(defaultBranch), `invalid ref name for the default branch: ${JSON.stringify(defaultBranch)}`);
+  state.fetching = true;
+  await git.fetch([`+refs/heads/${defaultBranch}:${refs.trust}`]);
+  return git.textAt(refs.trust, MANIFEST_PATH);
+}
+
+/**
+ * The input of `tendPulls`: the manifest of the default branch and the open pull requests.
+ * @param {{repo: string, repoDir: string}} options
+ * @param {{run: Function, pid?: number}} deps
+ * @returns {Promise<{manifestText: string|null, pulls: object[]}>} throws on any failed or unexpected API or git result
+ */
+export async function collectTend(options, deps) {
+  checkOptions(options);
+  const { repo, repoDir } = options;
+  const gh = makeGithub(deps.run);
+  return withRefs(deps, repoDir, async (git, refs, state) => {
+    const manifestText = await trustedManifest(repo, gh, git, refs, state);
+    const pulls = mapItems(await gh.paginate(`/repos/${repo}/pulls?state=open`), listedPull);
+    return { manifestText, pulls };
+  });
+}
+
+/**
+ * The input of `pick`, except the repository and the time. Without a queue lane
+ * in the manifest only `manifestText` is read, and `pick` reports why.
+ * @param {{repo: string, repoDir: string}} options
+ * @param {{run: Function, pid?: number}} deps
+ * @returns {Promise<Omit<import('../core/pick.js').PickInput, 'repo'|'now'>>} throws on any failed or unexpected API or git result
+ */
+export async function collectPick(options, deps) {
+  checkOptions(options);
+  const { repo, repoDir } = options;
+  const gh = makeGithub(deps.run);
+  return withRefs(deps, repoDir, async (git, refs, state) => {
+    const manifestText = await trustedManifest(repo, gh, git, refs, state);
+    const queue = queueLane(manifestText);
+    if (!queue.ok) return { manifestText };
+    const base = queue.lane.base;
+    need(isRefName(base), `invalid ref name for the lane base: ${JSON.stringify(base)}`);
+    // A shallow clone is deepened, so that the base history holds every merge commit.
+    await git.fetch([`+refs/heads/${base}:${refs.base}`], { unshallow: await git.isShallow() });
+    const baseSha = await git.resolve(refs.base);
+
+    // The queue folder at the base tip; only item files are read.
+    const entries = [];
+    for (const entry of await git.listTree(baseSha, QUEUE_DIR)) {
+      const read = isItemFile(entry);
+      if (read) need(SHA.test(entry.sha), 'git returned an invalid blob SHA');
+      entries.push({ name: entry.name, type: entry.type, text: read ? (await git.blob(entry.sha)).toString('utf8') : null });
+    }
+
+    const pulls = mapItems(await gh.paginate(`/repos/${repo}/pulls?state=all`), listedPull);
+    const branches = mapItems(await gh.paginate(`/repos/${repo}/branches`), (b) => {
+      need(typeof b?.name === 'string' && SHA.test(b.commit?.sha ?? ''), 'the API returned an invalid branch');
+      return { name: b.name, sha: b.commit.sha };
+    });
+    // The committer date of a claim branch's tip is read only where no pull request exists.
+    const claimDates = {};
+    for (const branch of claimsWithoutPull(repo, branches, pulls)) {
+      const date = (await gh.get(`/repos/${repo}/commits/${branch.sha}`))?.commit?.committer?.date;
+      need(typeof date === 'string' && !Number.isNaN(Date.parse(date)), `the API returned no committer date for ${branch.name}`);
+      claimDates[branch.name] = date;
+    }
+    const baseLog = await git.logGraph(refs.base);
+    return { manifestText, base: { ref: base, sha: baseSha }, entries, branches, pulls, claimDates, baseLog };
   });
 }

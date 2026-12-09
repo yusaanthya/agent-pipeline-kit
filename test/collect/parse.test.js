@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRawDiff, parseNumstat } from '../../src/collect/parse.js';
+import { parseLogGraph, parseLsTree, parseRawDiff, parseNumstat } from '../../src/collect/parse.js';
 
 const S1 = '1'.repeat(40);
 const S2 = '2'.repeat(40);
@@ -82,4 +82,32 @@ test('malformed numstat output throws', () => {
   assert.throws(() => parseNumstat(Buffer.from('x\ty\ta.txt\0')));
   assert.throws(() => parseNumstat(Buffer.from('1\t2\0')));
   assert.throws(() => parseNumstat(Buffer.from('1\t2\ta.txt')), /truncated/);
+});
+
+test('parse ls-tree: -z output with blobs and a tree, NUL-terminated', () => {
+  const out = parseLsTree(Buffer.from(`100644 blob ${S1}\t.agent-line/queue/a-b.md\x00040000 tree ${S2}\t.agent-line/queue/sub\0`));
+  assert.deepEqual(out, [
+    { mode: '100644', type: 'blob', sha: S1, path: '.agent-line/queue/a-b.md', pathBytesOk: true },
+    { mode: '040000', type: 'tree', sha: S2, path: '.agent-line/queue/sub', pathBytesOk: true },
+  ]);
+  assert.deepEqual(parseLsTree(Buffer.alloc(0)), []);
+});
+
+test('parse ls-tree: an unexpected record or a missing terminator throws', () => {
+  assert.throws(() => parseLsTree(Buffer.from(`100644 blob ${S1}\ta.md`)), /truncated/);
+  assert.throws(() => parseLsTree(Buffer.from('100644 blob abc\ta.md\0')), /ls-tree/);
+});
+
+test('parse log graph: -z records of the commit, its parents and its message', () => {
+  const out = parseLogGraph(Buffer.from(`${S2} ${S1} ${Z}\nMerge x\n\nbody\n\0${S1}\nfirst\n\0${Z} \n\0`));
+  assert.deepEqual(out, [
+    { sha: S2, parents: [S1, Z], message: 'Merge x\n\nbody\n' },
+    { sha: S1, parents: [], message: 'first\n' },
+    { sha: Z, parents: [], message: '' },
+  ]);
+});
+
+test('parse log graph: an unexpected header throws', () => {
+  assert.throws(() => parseLogGraph(Buffer.from('abc\nmessage\n\0')), /log/);
+  assert.throws(() => parseLogGraph(Buffer.from(`${S1} xyz\nmessage\n\0`)), /log/);
 });

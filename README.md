@@ -1,6 +1,6 @@
 # agent-pipeline-kit
 
-A command-line merge gate for coding-agent pipelines on GitHub. It evaluates a pull request against repository policy, GitHub Actions checks, and Codex review evidence for the PR head. Use it before a merge or to audit merged pull requests.
+A command-line tool for coding-agent pipelines on GitHub: a merge gate, and the queue steps of an unattended run. It evaluates a pull request against repository policy, GitHub Actions checks, and Codex review evidence for the PR head, tends the open queue pull requests, and picks the next queue item. Use it before a merge, in each run of a queue, or to audit merged pull requests.
 
 ## Migration target
 
@@ -116,9 +116,11 @@ flowchart TD
 
 ### Shared policy and cutover
 
-The target policy combines an immutable kit floor with a consumer allowlist that defaults to a hold. Three readers share the kit floor and the consumer manifest: the PR evaluator, the `check-paths` command, and the runner hook. Today the runner hook gates only merge tool calls. Enforcing the floor patterns marked for write and push checks in the hook is the target and is not implemented yet.
+The target policy combines an immutable kit floor with a consumer allowlist that defaults to a hold. Three readers share the kit floor and the consumer manifest: the PR evaluator, which `tend` also uses, the `check-paths` command, and the runner hook. Today the runner hook gates only merge tool calls. Enforcing the floor patterns marked for write and push checks in the hook is the target and is not implemented yet.
 
-Start by backtesting and running the gate in shadow mode. During overlay, require both the existing rules and the gate to allow an unattended merge. Switch only after every existing hold has equivalent coverage or an explicit, recorded retirement, the path check without a PR exists, and the branch used to read policy is settled. Then replace duplicated rules with a pointer to the shared policy. [Historical hook plan](https://github.com/yusaanthya/agent-pipeline-kit/blob/7d311aba10120e0ebd1026700e8e07e62b81f878/docs/implementation-plan.md#11-slice-4-the-hook-reads-the-same-policy) · [Historical open questions](https://github.com/yusaanthya/agent-pipeline-kit/blob/7d311aba10120e0ebd1026700e8e07e62b81f878/docs/open-questions.md)
+The kit is also the queue loop of a run, not only a gate in overlay: `tend` and `pick` give one behaviour for each rule of tending and claiming; only numbers and the base branch are manifest settings. Each consumer adopts them in its own change. Rules only one repository has stay in that repository's procedure.
+
+For merges, start by backtesting and running the gate in shadow mode. During overlay, require both the existing rules and the gate to allow an unattended merge. Switch only after every existing hold has equivalent coverage or an explicit, recorded retirement, the path check without a PR exists, and the branch used to read policy is settled. Then replace duplicated rules with a pointer to the shared policy. [Historical hook plan](https://github.com/yusaanthya/agent-pipeline-kit/blob/7d311aba10120e0ebd1026700e8e07e62b81f878/docs/implementation-plan.md#11-slice-4-the-hook-reads-the-same-policy) · [Historical open questions](https://github.com/yusaanthya/agent-pipeline-kit/blob/7d311aba10120e0ebd1026700e8e07e62b81f878/docs/open-questions.md)
 
 ## Run the gate
 
@@ -143,6 +145,50 @@ npm test
 
 `evaluate` and `replay` emit a JSON object and exit `0` for `merge` or `1` for any other verdict. `merge` exits `0` only when it merged the pull request and `1` otherwise. `check-paths` exits `0` for `clear` and `1` otherwise. `backtest` exits `0` after producing a summary even if it found anomalies, so inspect the JSON. It exits `1` if collecting the PR list fails. Invalid arguments exit `2`.
 
+## Tend and pick a queue
+
+Two read-only commands for the queue steps of an unattended run. Each takes `--repo` and `--repo-dir` and no other option, reads the manifest from the fetched default branch, makes no GitHub write, deletes the temporary refs it fetched and prints one JSON object with the `kit` commit. Every answer exits `0`, `none` and `stop` included. A query that fails or cannot be evaluated gives no partial answer: it prints `{"error": "<code>", "detail": "...", "kit": "..."}` and exits `1`. Invalid arguments exit `2`.
+
+```sh
+node src/cli.js tend --repo OWNER/REPO --repo-dir /path/to/repo
+node src/cli.js pick --repo OWNER/REPO --repo-dir /path/to/repo
+```
+
+**`tend`** lists the open pull requests of the queue lane (head `claude/item-<id>` in the repository, base the lane's `base`), oldest first, evaluates each as `evaluate` does, and answers with the first one whose verdict asks for a changing action:
+
+```json
+{"action": "fix", "pr": 12, "headSha": "<sha>", "verdict": "fix:ci", "reasons": [{"verdict": "fix:ci", "code": "check-failed", "detail": "check"}], "skipped": [{"pr": 9, "verdict": "hold:owner", "reasons": [{"verdict": "hold:owner", "code": "draft"}]}], "kit": "<sha>"}
+```
+
+| Verdict | `action` |
+| --- | --- |
+| `merge` | `merge` |
+| `fix:ci` or `fix:codex` | `fix` |
+| `update:base` | `update` |
+| a reason `fix-round-cap` or `review-cap` | `mark`, with `note`, the text the run writes when it marks the pull request for the owner |
+| any other `hold:*`, `blocked:*` or `wait:*` | none: the pull request is listed in `skipped` and the next one is evaluated |
+
+When no pull request needs an action, the answer is `{"action": "none", "skipped": [...]}`, so a lane with `auto_merge` false always gives `none`. A reason `collect-failed` is an error, never a skip. `tend` does not decide when a review is requested.
+
+**`pick`** answers whether the run may claim, and which item:
+
+- `{"action": "stop", "reason": "<reason>", "detail": "..."}`. `claim-in-progress`: a branch with a `claude/item-` head and no pull request from it in any state, whose tip commit's committer date is under 3 hours old. `orphaned-claim`: such a branch 3 hours old or older; it is reported before a claim in progress, and both before the cap. `open-cap`: the repository's open `claude/item-` pull requests, into any base, have reached the lane's `max_open`.
+- `{"action": "item", "id": "<id>", "base": "<lane base>", "baseSha": "<sha>", "skipped": [...]}`: claim that item at that base commit.
+- `{"action": "none", "reason": "waiting" | "empty", "skipped": [...]}`. `waiting`: an unclaimed ready item is blocked only by an unmerged dependency. `empty`: no unclaimed ready item can ever be selected.
+
+The items are the `*.md` files in `.agent-line/queue/` at the base tip. In a shallow clone, `pick` deepens the base history with `git fetch --unshallow` before reading it. The kit checks what it uses: the file name is `<id>.md`; the front matter is well formed (`key: value` lines, no repeated key); `id` is lowercase letters and digits in hyphen-separated groups; `status` is lowercase words joined by hyphens, such as `ready` or `needs-art`; `created` is an ISO 8601 time with a zone; `dependsOn`, when present, is a flow list of existing ids, with or without quotes (`[a-b, c]`, `["a-b"]`, `[]`); `merge`, when present, is `runner` or `owner`; the body has exactly the headings `## Goal`, `## Acceptance criteria` and `## Out of scope`. Other keys are ignored. An item is claimed when the branch `claude/item-<id>` exists in the repository or a pull request from that branch of the repository exists in any state; forks never count. `pick` selects, among valid, unclaimed items with `status: ready`, the earliest `created` (compared as instants), then the lowest `id`, whose dependencies are all satisfied. A dependency is satisfied when its pull request is merged into the lane's base and no later commit on the base reverts it: a message containing `Reverts OWNER/REPO#<n>`, or a title that starts with `Revert "<title>"` or with `Revert "<title> (#`, where `<title>` is that pull request's title. An item can never be selected when its file or something in its `dependsOn` chain is invalid, is unclaimed and not `ready`, was closed without merging into the base, was reverted, or forms a cycle. `skipped` lists each invalid item (`invalid`) and each unclaimed ready item with an unmet dependency (`dependency-unmerged`, `dependency-invalid`, `dependency-not-ready`, `dependency-closed`, `dependency-reverted` or `dependency-cycle`), with the item where the chain fails in `detail`.
+
+A queue lane may set `"max_open"` (a positive integer); without it `pick` has no open cap. A kit from before `max_open` rejects a manifest that sets it.
+
+One run, in outline:
+
+1. Run `tend`. On an action, act on that pull request as the repository's procedure says; after pushing a fix or an update, request a review. On `none`, go on.
+2. Return to a clean checkout of the base: abort an unfinished merge, discard uncommitted and untracked files, and check out the base.
+3. Run `pick`.
+4. On `item`, claim it: push `claude/item-<id>` at `baseSha` with one empty commit, without force. A rejected push means another run claimed it.
+
+What a run does after each `stop` reason, after `none`, and after an error is the repository's decision.
+
 ## Install the hook
 
 The hook blocks an agent's GitHub merge tool call unless the gate says `merge` for that pull request. It runs before the call, allows non-merge tools untouched, and never asks: it exits `0` to allow or `2` to block, with one line on stderr naming the verdict and its first reason. The call must also match the verdict: `expectedHeadSha` equal to the verdict's head, `merge_method` `squash`, and a `commit_message` that contains the lane marker (`Auto-Merged-By: ...`) as an exact line. Any failure blocks, including a missing manifest or kit commit, a `gh` or `git` error, a gate crash and malformed tool input. The merge tool is matched by name, `mcp__<server>__merge_pull_request`. A pull request whose head is not a queue branch gets its caller lane from the manifest: the lane whose `title_prefix` the pull request title starts with. The call's `commit_message` must then contain that lane's marker as an exact line, and a message with another lane's marker or none holds with `lane-marker-mismatch`. No matching prefix holds with `no-lane`. A title that starts with `[FAILED]` or `[NEEDS-DECISION]` matches no plain prefix, and a title that merely contains either still holds. Only the hook and `merge` select a lane this way; `evaluate`, `replay`, `backtest` and `check-paths` do not.
@@ -161,7 +207,7 @@ The CLI validates the `kit` field’s format. Pin the kit checkout separately fo
 
 A queue lane reads `.agent-line/queue/<id>.md` from the evaluated base commit. A missing item, unreadable front matter, or `merge: owner` in the item holds the PR for the owner. For a workflow without queue branches, configure a lane with `"kind": "caller"` and pass its name with `--lane` when running `evaluate`. A caller lane may also declare `"title_prefix": "<string>"` (non-empty, one line, case-sensitive) for the hook to select it. No prefix may be a prefix of another lane's prefix, so at most one lane matches a title; see [Threat model](#threat-model) for the caller-lane boundary. A lane may set `"max_review_requests"` (a positive integer or `null`; absent means `null`). The request count is the number of pull request comments, by any author, whose body trimmed of surrounding whitespace is exactly `@codex review`. When the count reaches the cap and `fix:codex` would win the evaluation without the cap, the verdict is `hold:owner` with reason `review-cap` and detail `<count> >= <cap>`. The cap does not change any other verdict. In `replay`, comments created after the merge time do not count. A lane may also set `"max_fix_rounds"` (a positive integer or `null`; absent means `null`). The fix-round count is the number of lines that begin with `Review-fix-round:` in the output of `git log --first-parent --format=%B <merge base>..<head>`, so commits of a merged side branch do not count, and every line that begins with the prefix counts, not only a trailer. When the count reaches the cap and `fix:ci` or `fix:codex` would win the evaluation without either cap, the verdict is `hold:owner` with reason `fix-round-cap` and detail `<count> >= <cap>`; both cap reasons can appear together. The collector reads this log only when some lane of the manifest sets the cap, and an unreadable log blocks with `collect-failed`, for a pull request on a lane without the cap too. A kit from before either key rejects a manifest that sets it.
 
-All four commands accept `--manifest FILE`, which takes precedence over the policy in Git. Treat the file as trusted policy and keep it under operator control, outside the PR checkout. In `replay`, pass a separately verified copy of the policy in effect at merge time when available. In `backtest`, the same supplied file applies to every PR, so use it to evaluate a proposed policy or a window with one verified policy version. By default, replay selects a manifest from the current default branch’s first-parent history using commit timestamps as an approximation.
+`evaluate`, `replay`, `backtest` and `check-paths` accept `--manifest FILE`, which takes precedence over the policy in Git. Treat the file as trusted policy and keep it under operator control, outside the PR checkout. In `replay`, pass a separately verified copy of the policy in effect at merge time when available. In `backtest`, the same supplied file applies to every PR, so use it to evaluate a proposed policy or a window with one verified policy version. By default, replay selects a manifest from the current default branch’s first-parent history using commit timestamps as an approximation.
 
 ## Interpret results and adopt the gate
 
