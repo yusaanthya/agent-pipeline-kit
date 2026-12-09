@@ -338,3 +338,23 @@ test('title_prefix values where one starts with the other, or are equal, are rej
     assert.match(result.errors.join('\n'), /overlap/);
   }
 });
+
+test('max_open: a positive integer on a lane is accepted and kept', () => {
+  for (const n of [1, 10]) {
+    const m = valid();
+    m.lanes.runner.max_open = n;
+    const result = parseObject(m);
+    assert.equal(result.ok, true, String(n));
+    assert.equal(result.manifest.lanes.runner.max_open, n);
+  }
+});
+
+test('max_open: zero, negative, fractional, a string or null is rejected', () => {
+  for (const value of [0, -1, 1.5, '3', null]) {
+    const m = valid();
+    m.lanes.runner.max_open = value;
+    const result = parseObject(m);
+    assert.equal(result.ok, false, JSON.stringify(value));
+    assert.match(result.errors.join('\n'), /max_open/);
+  }
+});
