@@ -145,6 +145,20 @@ npm test
 
 `evaluate` and `replay` emit a JSON object and exit `0` for `merge` or `1` for any other verdict. `merge` exits `0` only when it merged the pull request and `1` otherwise. `check-paths` exits `0` for `clear` and `1` otherwise. `backtest` exits `0` after producing a summary even if it found anomalies, so inspect the JSON. It exits `1` if collecting the PR list fails. Invalid arguments exit `2`.
 
+## Try an interactive review offline
+
+The separate `pr-review` command reads local JSON and recommends the next step
+for an interactive review. It can also compare labelled cases to earlier skill
+decisions. It never calls GitHub, modifies PRs or grants permission to merge.
+
+```sh
+node src/pr-review.js decide --snapshot examples/pr-review/snapshot.json
+node src/pr-review.js replay --cases examples/pr-review/cases
+```
+
+See [snapshot fields and replay metrics](examples/pr-review/README.md).
+The gate's existing `replay --repo … --pr …` still reconstructs a merged PR.
+
 ## Tend and pick a queue
 
 Two read-only commands for the queue steps of an unattended run. Each takes `--repo` and `--repo-dir` and no other option, reads the manifest from the fetched default branch, makes no GitHub write, deletes the temporary refs it fetched and prints one JSON object with the `kit` commit. Every answer exits `0`, `none` and `stop` included. A query that fails or cannot be evaluated gives no partial answer: it prints `{"error": "<code>", "detail": "...", "kit": "..."}` and exits `1`. Invalid arguments exit `2`.
