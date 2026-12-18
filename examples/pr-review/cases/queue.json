@@ -1,0 +1,64 @@
+{
+  "id": "queue-item",
+  "source": "synthetic",
+  "expected": "handoff",
+  "note": "Owner-only file with green checks and a clean review.",
+  "snapshot": {
+    "schema": 1,
+    "repo": "owner/project",
+    "number": 42,
+    "state": "open",
+    "baseRef": "main",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "draft": false,
+    "mergeable": true,
+    "complete": true,
+    "files": [
+      ".agent-line/queue/sample.md"
+    ],
+    "policy": {
+      "baseRef": "main",
+      "ownerOnly": [
+        ".agent-line/queue/**"
+      ],
+      "requiredChecks": [
+        "check",
+        "Codex Review Gate"
+      ]
+    },
+    "intent": "merge",
+    "review": {
+      "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "blockers": 0
+    },
+    "approvals": "satisfied",
+    "unresolvedThreads": 0,
+    "checks": [
+      {
+        "name": "check",
+        "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": "success"
+      },
+      {
+        "name": "Codex Review Gate",
+        "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": "success"
+      }
+    ],
+    "codex": {
+      "comments": [
+        {
+          "user": {
+            "id": 199175422,
+            "login": "chatgpt-codex-connector[bot]"
+          },
+          "body": "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {\"code_review\":{\"commit_sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"status\":\"completed\",\"has_any_findings\":false,\"has_unresolved_findings\":false}} -->"
+        }
+      ],
+      "reviewComments": [],
+      "reviews": []
+    }
+  }
+}

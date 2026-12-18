@@ -9,7 +9,9 @@
     "node": ">=22"
   },
   "bin": {
-    "agent-pipeline-gate": "src/cli.js"
+    "agent-pipeline-gate": "src/cli.js",
+    "agent-pipeline-kit": "src/cli.js",
+    "pr-review": "src/pr-review.js"
   },
   "scripts": {
     "test": "node --test"
