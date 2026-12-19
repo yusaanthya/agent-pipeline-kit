@@ -91,6 +91,7 @@ const invalid = [
   { name: 'max_changed_lines', fn: (m) => { m.lanes.runner.max_changed_lines = null; } },
   { name: 'max_review_requests', fn: (m) => { m.lanes.runner.max_review_requests = 2; } },
   { name: 'title_prefix', fn: (m) => { m.lanes.runner.title_prefix = 'chore: '; } },
+  { name: 'max_batch', fn: (m) => { m.lanes.runner.max_batch = 4; } },
   { name: 'marker without prefix', fn: (m) => { m.lanes.runner.marker = 'Merged-By: x'; } },
   { name: 'marker with a newline', fn: (m) => { m.lanes.runner.marker = 'Auto-Merged-By: x\nfoo'; } },
   { name: 'marker with a carriage return', fn: (m) => { m.lanes.runner.marker = 'Auto-Merged-By: x\r'; } },
