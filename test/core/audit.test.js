@@ -63,6 +63,14 @@ test('audit: two pull requests merged by one commit / the lower number is named'
   assert.deepEqual(result.findings.map((f) => f.pr), [14, 14]);
 });
 
+test('audit: two pull requests merged by one commit, the head of the higher one / pushed-head names the one whose head it is', () => {
+  const result = audit(4, [...history, pushed(4, [3])], [...merges, pull(14, 4, 40), pull(15, 4, 4)]);
+  assert.deepEqual(result.findings, [
+    { commit: sha(4), reason: 'pushed-head', pr: 15 },
+    { commit: sha(4), reason: 'not-made-by-github', pr: 14 },
+  ]);
+});
+
 test('audit: facts missing for a commit on the way, or a history that loops / throws, no partial answer', () => {
   assert.throws(() => audit(3, [made(3, [2, 30])], merges), /no facts for commit/);
   assert.throws(() => audit(3, [made(3, [2]), made(2, [3])], merges), /loops/);

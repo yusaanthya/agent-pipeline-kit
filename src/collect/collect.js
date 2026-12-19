@@ -1,6 +1,7 @@
 // The input collector reads GitHub REST and git objects to build a GateInput.
 // It holds no decisions and never checks out or executes pull request code.
 // `buildBatch` is its one writer: it pushes a batch test branch.
+import { firstParentPath } from '../core/audit.js';
 import { batchBranch, trailerOf } from '../core/batch.js';
 import {
   BATCH_BASE_LINE, BATCH_BRANCH, BATCH_BRANCH_PREFIX, BATCH_MAX_STEPS, CONTENT_MAX_BYTES, HALT_LABEL, QUEUE_BRANCH, QUEUE_DIR,
@@ -540,20 +541,13 @@ export async function collectAudit(options, deps) {
   // The commits reachable from the tip, newest first, page by page, until the walk
   // along first parents has every commit down to `from` or down to a root commit.
   const bySha = new Map();
-  let at = tip;
-  const walk = () => {
-    while (at !== from && bySha.has(at)) {
-      const { parents } = bySha.get(at);
-      if (parents.length === 0) return true;
-      at = parents[0];
-    }
-    return at === from;
-  };
-  for (let page = 1; !walk(); page += 1) {
+  for (let page = 1; ; page += 1) {
+    const walk = firstParentPath(tip, from, bySha);
+    if (walk.end !== 'unknown') break;
     need(page <= AUDIT_MAX_PAGES, `the start commit is not within ${AUDIT_MAX_PAGES * 100} commits of the tip`);
     const list = await gh.get(`/repos/${repo}/commits?sha=${tip}&per_page=100&page=${page}`);
     need(Array.isArray(list), 'the API returned no commit list');
-    need(list.length > 0, `the commit list ended before commit ${at}`);
+    need(list.length > 0, `the commit list ended before commit ${walk.at}`);
     for (const c of list) {
       need(typeof c?.sha === 'string' && SHA.test(c.sha), 'the API returned an invalid commit');
       need(Array.isArray(c.parents) && c.parents.every((p) => typeof p?.sha === 'string' && SHA.test(p.sha)), 'the API returned invalid parents');
