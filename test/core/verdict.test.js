@@ -222,12 +222,15 @@ row(48, 'mergeable false, base not an ancestor', (i) => { i.pr.mergeable = false
 // Batch tests: a queue lane that sets max_batch.
 const T = ['tree-0', 'tree-1', 'tree-2'];
 const OTHER_HEAD = 'e'.repeat(40);
-const batchOf = (heads, checkRuns = [checkRun()]) => ({
+const batchOf = (heads, checkRuns = [checkRun()], change) => ({
   commit: 'f'.repeat(40), valid: true, baseSha: BASE_SHA, baseTree: T[0], heads, trees: T.slice(1, heads.length + 1), checkRuns,
+  ...(change === undefined ? {} : { change }),
 });
+// A batch given without a `change` gets the pull request's own files: its step landed what the diff shows.
 const batching = (input, batches = [], extra = {}) => {
   editManifest(input, (m) => { m.lanes.runner.max_batch = 4; });
   input.baseIsAncestor = false;
+  for (const b of batches) if (!Object.hasOwn(b, 'change')) b.change = { files: input.files.map((f) => ({ ...f })) };
   input.batch = { baseTree: T[0], trailer: { state: 'none' }, mergedTree: null, batches, ...extra };
 };
 row('44b', 'max_batch: base not an ancestor, no batch', (i) => { batching(i); }, 'test:batch', 'batch-needed');
@@ -275,6 +278,33 @@ row('44u', 'max_batch replay: the merge holds another tree', (i) => {
   batching(i, [batchOf([SHA])], { trailer: { state: 'one', sha: 'f'.repeat(40) }, mergedTree: 'tree-x' });
   replay(i);
 }, 'blocked:batch', 'batch-tree-mismatch');
+
+// Batch evidence: the change-set conditions are judged on what the head's step landed.
+const landing = (...files) => ({ files: [file('src/x.go', { added: 3, deleted: 1 }), addedFile('.agent-line/reports/sim-1.md', { added: 10 }), ...files] });
+row('44v', 'max_batch: the step landed the change on a floor path the diff does not touch', (i) => {
+  batching(i, [batchOf([SHA], undefined, landing(file('AGENTS.md')))]);
+}, 'hold:owner', 'batch-step-rule');
+row('44w', 'max_batch: the step landed the change on a strong-review path', (i) => {
+  editManifest(i, (m) => { m.lanes.runner.tier.strong_review = ['db/**']; });
+  batching(i, [batchOf([SHA], undefined, landing(file('db/schema.sql')))]);
+}, 'hold:strong-review', 'batch-step-rule');
+row('44x', 'max_batch: the passed batch does not say what the step changed', (i) => { batching(i, [batchOf([SHA], undefined, null)]); }, 'blocked:batch', 'batch-change-missing');
+row('44x2', 'max_batch: the step change has no file list', (i) => { batching(i, [batchOf([SHA], undefined, {})]); }, 'blocked:batch', 'batch-change-missing');
+row('44y', 'max_batch: the step landed nothing', (i) => { batching(i, [batchOf([SHA], undefined, { files: [] })]); }, 'blocked:empty-diff', 'batch-step-rule');
+row('44y2', 'max_batch: the step landed a path that is not valid UTF-8', (i) => {
+  batching(i, [batchOf([SHA], undefined, landing(file('bad�.txt', { pathBytesOk: false })))]);
+}, 'blocked:input', 'batch-step-rule');
+row('44z', 'max_batch: a step over the line budget that the diff is under', (i) => {
+  editManifest(i, (m) => { m.lanes.runner.max_changed_lines = 20; });
+  batching(i, [batchOf([SHA], undefined, landing(file('src/y.go', { added: 30 })))]);
+}, 'hold:owner', 'batch-step-rule');
+row('44z2', 'max_batch: a batch that waits its turn is not judged on its step', (i) => {
+  batching(i, [batchOf([OTHER_HEAD, SHA], undefined, landing(file('AGENTS.md')))]);
+}, 'wait:batch', 'batch-order');
+row('44z3', 'max_batch replay: the step landed the change on a floor path', (i) => {
+  batching(i, [batchOf([SHA], undefined, landing(file('AGENTS.md')))], { trailer: { state: 'one', sha: 'f'.repeat(40) }, mergedTree: T[1] });
+  replay(i);
+}, 'hold:owner', 'batch-step-rule');
 
 // Replay.
 const replay = (input) => {
@@ -531,6 +561,43 @@ test('verdict 44d: a merge on batch evidence names the batch; a merge without on
   batching(upToDate, [batchOf([SHA])]);
   upToDate.baseIsAncestor = true;
   assert.deepEqual(evaluate(upToDate).merge, { method: 'squash', expectedHeadSha: SHA, commitMessage: 'Auto-Merged-By: test-runner' });
+});
+
+test('verdict 44v: a reason from the batch step names the condition, its path and the batch', () => {
+  const input = baseline();
+  batching(input, [batchOf([SHA], undefined, landing(file('AGENTS.md'), file('docs/a.md', { headMode: '100755' })))]);
+  const result = evaluate(input);
+  assert.equal(result.merge, null);
+  assert.deepEqual(result.reasons, [
+    { verdict: 'hold:owner', code: 'batch-step-rule', detail: `floor agents.md on ${'f'.repeat(40)}` },
+    { verdict: 'hold:owner', code: 'batch-step-rule', detail: `mode docs/a.md on ${'f'.repeat(40)}` },
+  ]);
+});
+
+test('verdict 44v: a condition the diff already fails is not reported again for the batch step', () => {
+  const input = baseline();
+  input.files.push(file('AGENTS.md'));
+  batching(input, [batchOf([SHA])]);
+  assert.deepEqual(evaluate(input).reasons, [{ verdict: 'hold:owner', code: 'floor', detail: 'agents.md' }]);
+});
+
+test('verdict 44v: content rules are judged on the contents of the batch step', () => {
+  const bytes = (text) => new TextEncoder().encode(text);
+  const side = (text) => ({ state: 'present', size: bytes(text).length, bytes: bytes(text) });
+  const input = baseline();
+  editManifest(input, (m) => { m.content_rules = { sections_only: [{ glob: 'docs/backlog.md', sections: ['## Ready'] }] }; });
+  input.files.push(file('docs/backlog.md'));
+  // The diff: a line under `## Ready`. The step: the same line, now under a heading the base added.
+  input.contents = { 'docs/backlog.md': { base: side('## Ready\n- a\n- h\n'), head: side('## Ready\n- a\n- h edited\n') } };
+  const moved = { 'docs/backlog.md': { base: side('## Ready\n- a\n## Owner only\n- h\n'), head: side('## Ready\n- a\n## Owner only\n- h edited\n') } };
+  batching(input, [batchOf([SHA], undefined, { files: input.files.map((f) => ({ ...f })), contents: input.contents })]);
+  assert.equal(evaluate(input).verdict, 'merge');
+  input.batch.batches[0].change.contents = moved;
+  const result = evaluate(input);
+  assert.equal(result.verdict, 'hold:owner');
+  assert.equal(result.reasons.length, 1);
+  assert.equal(result.reasons[0].code, 'batch-step-rule');
+  assert.match(result.reasons[0].detail, /docs\/backlog\.md/);
 });
 
 test('verdict 16: a caller lane merges with its own marker', () => {

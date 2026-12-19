@@ -61,9 +61,15 @@ test('batchEvidence: no facts, no batch with the head, or an invalid batch / a b
 });
 
 test('batchEvidence: the base holds what the batch held before the head and the checks passed / the batch is the evidence', () => {
-  assert.deepEqual(evidence(facts([batch('c1', [H1, H2], ok)]), H1), { reason: null, commit: 'c1' });
+  assert.deepEqual(evidence(facts([batch('c1', [H1, H2], ok)]), H1), { reason: null, commit: 'c1', change: null });
   // After the first head landed, the base holds the tree after it: the second is next.
-  assert.deepEqual(evidence(facts([batch('c1', [H1, H2], ok)], { baseTree: T1 }), H2), { reason: null, commit: 'c1' });
+  assert.deepEqual(evidence(facts([batch('c1', [H1, H2], ok)], { baseTree: T1 }), H2), { reason: null, commit: 'c1', change: null });
+});
+
+test('batchEvidence: the batch that is the evidence says what the head step changed / that change is handed on', () => {
+  const change = { files: [{ path: 'a.md' }] };
+  const passed = batch('c1', [H1], ok, { change });
+  assert.deepEqual(evidence(facts([batch('c2', [H1, H2], running, { change: { files: [] } }), passed]), H1), { reason: null, commit: 'c1', change });
 });
 
 test('batchEvidence: the head is in a passed batch but others come first / it waits its turn', () => {
@@ -94,7 +100,7 @@ test('batchEvidence: several batches hold the head / the strongest one decides, 
   const alone = batch('c-alone', [H1], failed);
   const group = batch('c-group', [H1, H2], failed);
   for (const list of [[group, alone, pending, passed], [passed, pending, alone, group]]) {
-    assert.deepEqual(evidence(facts(list), H1), { reason: null, commit: 'c-ok' });
+    assert.deepEqual(evidence(facts(list), H1), { reason: null, commit: 'c-ok', change: null });
   }
   for (const list of [[group, alone, pending], [pending, alone, group]]) assert.equal(evidence(facts(list), H1).reason.code, 'batch-pending');
   for (const list of [[group, alone], [alone, group]]) assert.equal(evidence(facts(list), H1).reason.code, 'batch-check-failed');
@@ -107,7 +113,7 @@ test('batchEvidence: several batches hold the head / the strongest one decides, 
     assert.deepEqual(evidence(facts(list), H2).reason, { verdict: 'blocked:batch', code: 'batch-check-conclusion', detail: 'check on c-stop' });
   }
   // A passed or unfinished batch, or a failure alone, still says more.
-  assert.deepEqual(evidence(facts([stopped, passed]), H1), { reason: null, commit: 'c-ok' });
+  assert.deepEqual(evidence(facts([stopped, passed]), H1), { reason: null, commit: 'c-ok', change: null });
   assert.equal(evidence(facts([stopped, pending]), H1).reason.code, 'batch-pending');
   assert.equal(evidence(facts([stopped, alone]), H1).reason.code, 'batch-check-failed');
   // A new head after a fix is in no failed batch.
@@ -121,7 +127,7 @@ test('batchEvidence: second in a passed batch whose first does not merge, then f
     assert.deepEqual(evidence(facts(list), H2).reason, { verdict: 'fix:ci', code: 'batch-check-failed', detail: 'check on c-alone' });
   }
   // Once the first has merged, the base is no longer the base the lone batch failed on, and the passed batch counts.
-  assert.deepEqual(evidence(facts([passed, alone], { baseTree: T1 }), H2), { reason: null, commit: 'c-first' });
+  assert.deepEqual(evidence(facts([passed, alone], { baseTree: T1 }), H2), { reason: null, commit: 'c-first', change: null });
   // A lone batch that is still being checked is waited for.
   assert.equal(evidence(facts([passed, batch('c-alone', [H2], running)]), H2).reason.code, 'batch-pending');
 });
@@ -129,8 +135,8 @@ test('batchEvidence: second in a passed batch whose first does not merge, then f
 test('batchEvidence replay: only the batch the merge commit names counts, and the merge must hold the tree after the head', () => {
   const one = batch('c1', [H1, H2], ok);
   const replay = (extra, head = H1) => evidence(facts([one], extra), head, { replay: true, tMs: Date.parse('2026-11-10T12:00:00Z') });
-  assert.deepEqual(replay({ trailer: { state: 'one', sha: 'c1' }, mergedTree: T1 }), { reason: null, commit: 'c1' });
-  assert.deepEqual(replay({ trailer: { state: 'one', sha: 'c1' }, baseTree: T1, mergedTree: T2 }, H2), { reason: null, commit: 'c1' });
+  assert.deepEqual(replay({ trailer: { state: 'one', sha: 'c1' }, mergedTree: T1 }), { reason: null, commit: 'c1', change: null });
+  assert.deepEqual(replay({ trailer: { state: 'one', sha: 'c1' }, baseTree: T1, mergedTree: T2 }, H2), { reason: null, commit: 'c1', change: null });
   assert.deepEqual(replay({ trailer: { state: 'one', sha: 'c1' }, mergedTree: OTHER }).reason, { verdict: 'blocked:batch', code: 'batch-tree-mismatch', detail: 'c1' });
   assert.deepEqual(replay({ trailer: { state: 'none' }, mergedTree: T1 }), needed);
   assert.deepEqual(replay({ trailer: { state: 'many' }, mergedTree: T1 }), needed);

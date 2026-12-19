@@ -499,3 +499,75 @@ test('batch: the only pull request conflicts with the base though GitHub has not
   assert.equal(batchBranches().length, branches);
   assert.equal(sh('for-each-ref', 'refs/agent-pipeline-kit'), '');
 });
+
+// What lands on batch evidence is the head's step in the batch, not the diff of the pull request.
+let renamed;
+
+test('batch: the base renamed the file the pull request edits to a floor path / the passed batch does not merge it, the owner is asked', async () => {
+  pulls.get(61).state = 'closed';
+  const from = baseTip();
+  const head = openPull(71, 'a', 'docs/a.md', 'a 71\n', from, '2026-11-11T00:00:00Z');
+  sh('checkout', '-q', '-B', 'main', from);
+  sh('mv', 'docs/a.md', 'AGENTS.md');
+  const base = commit('chore: owner renames a file');
+  sh('push', '-q', 'origin', 'main');
+  // The diff of the pull request names only the old path; the merge carries the edit to the new one.
+  assert.equal(sh('diff', '--name-only', from, head), 'docs/a.md');
+  const built = await cli('batch');
+  assert.equal(built.result.created, true);
+  assert.deepEqual(built.result.pulls.map((p) => p.pr), [71]);
+  renamed = built.result.commit;
+  assert.equal(git(origin, 'show', `${renamed}:AGENTS.md`), 'a 71');
+  assert.equal(sh('diff', '--name-only', base, renamed), 'AGENTS.md');
+  // While the batch is checked the pull request waits like any other.
+  assert.deepEqual(codes((await evaluate(71)).result), ['batch-pending']);
+  checks.set(renamed, success());
+  const { code, result } = await evaluate(71);
+  assert.equal(code, 1);
+  assert.equal(result.verdict, 'hold:owner');
+  assert.equal(result.merge, null);
+  assert.deepEqual(result.reasons, [{ verdict: 'hold:owner', code: 'batch-step-rule', detail: `floor agents.md on ${renamed}` }]);
+  const writes = puts.length;
+  const merged = await cli('merge', ['--pr', '71']);
+  assert.notEqual(merged.code, 0);
+  assert.equal(puts.length, writes);
+  assert.equal((await cli('tend')).result.action, 'none');
+  assert.equal((await cli('batch')).result.reason, 'nothing-to-test');
+});
+
+test('batch: replay of that pull request merged by hand with the batch named / the replay holds it for the same reason', async () => {
+  land(71, { commit_title: 'feat: a (#71)', commit_message: `Auto-Merged-By: test-runner\nBatch-Tested: ${renamed}` });
+  const { result } = await cli('replay', ['--pr', '71', '--manifest', manifestFile]);
+  assert.equal(result.verdict, 'hold:owner');
+  assert.deepEqual(result.reasons, [{ verdict: 'hold:owner', code: 'batch-step-rule', detail: `floor agents.md on ${renamed}` }]);
+});
+
+test('batch: a section rule, and the base adds a heading above the line the pull request edits / merge before the heading, the owner after it', async () => {
+  const lines = (...extra) => ['# Backlog', '', '## Ready', '', '- a', '- b', '- c', ...extra, '- d', '- e', '- f', '- g', '- h', ''].join('\n');
+  const withRule = JSON.parse(manifest());
+  withRule.content_rules = { sections_only: [{ glob: 'docs/backlog.md', sections: ['## Ready'] }] };
+  advanceBase('.agent-line/manifest.json', JSON.stringify(withRule));
+  const from = advanceBase('docs/backlog.md', lines());
+  openPull(72, 'b', 'docs/backlog.md', lines().replace('- h', '- h edited by item b'), from, '2026-11-12T00:00:00Z');
+  // The base moves elsewhere: the step lands the edit under `## Ready`, as the diff says.
+  advanceBase('docs/owner.md', 'owner 7\n');
+  const first = await cli('batch');
+  assert.deepEqual(first.result.pulls.map((p) => p.pr), [72]);
+  checks.set(first.result.commit, success());
+  const ok = await evaluate(72);
+  assert.equal(ok.result.verdict, 'merge', JSON.stringify(ok.result.reasons));
+  assert.equal(ok.result.merge.batch, first.result.commit);
+  // The base adds a heading: the same edit now lands in a section the rule does not allow.
+  advanceBase('docs/backlog.md', lines('', '## Owner only', ''));
+  assert.equal((await evaluate(72)).result.verdict, 'test:batch');
+  const second = await cli('batch');
+  assert.equal(second.result.created, true);
+  assert.match(git(origin, 'show', `${second.result.commit}:docs/backlog.md`), /## Owner only\n\n- d\n- e\n- f\n- g\n- h edited by item b/);
+  checks.set(second.result.commit, success());
+  const { result } = await evaluate(72);
+  assert.equal(result.verdict, 'hold:owner');
+  assert.equal(result.reasons.length, 1);
+  assert.equal(result.reasons[0].code, 'batch-step-rule');
+  assert.match(result.reasons[0].detail, new RegExp(`docs/backlog\\.md.* on ${second.result.commit}$`));
+  assert.equal(sh('for-each-ref', 'refs/agent-pipeline-kit'), '');
+});
