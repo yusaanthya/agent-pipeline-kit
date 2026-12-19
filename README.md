@@ -41,7 +41,7 @@ A consumer's manifest starts like this ([whole example](examples/manifest.json))
 }
 ```
 
-The picture is checked, not only drawn. The paths, the branch prefix and the commands it names must match the code, and the snippet must match the example: [the documentation checks](test/docs.test.js). `merge` writes nothing from a kit checkout that is not the pinned commit: [the merge scenarios](test/scenarios/merge.test.js). It writes nothing on any verdict but `merge`: [the same scenarios](test/scenarios/merge.test.js).
+The names in the picture are checked, not only drawn: the paths, the branch prefix and the commands must match the code, and the snippet must match the example ([the documentation checks](test/docs.test.js)). Two of its claims are tested: `merge` writes nothing from a kit checkout that is not the pinned commit, and nothing on any verdict but `merge` ([the merge scenarios](test/scenarios/merge.test.js)). The rest is each consumer's own procedure, which the kit does not check.
 
 ## Run the gate
 
