@@ -145,7 +145,40 @@ for (const [name, argv] of [
     const { code, out, err, world } = await tend([], {}, argv);
     assert.equal(code, 2);
     assert.deepEqual(out, []);
-    assert.match(err.join('\n'), /usage: agent-pipeline-gate evaluate[\s\S]*agent-pipeline-gate tend [\s\S]*agent-pipeline-gate pick /);
+    assert.match(err.join('\n'), /usage: agent-pipeline-gate evaluate[\s\S]*agent-pipeline-gate tend [\s\S]*agent-pipeline-gate batch [\s\S]*agent-pipeline-gate pick /);
     assert.equal(world.calls.length, 0);
   });
 }
+
+// `batch` builds what `tend` asks for. With the fake world no lane sets max_batch,
+// so `tend` never asks for a batch; the batches themselves run against real git
+// in test/smoke/batch-real-git.test.js.
+const batchArgv = ['batch', '--repo', REPO, '--repo-dir', '/work/clone'];
+const noWrite = (world) => {
+  assert.equal(world.calls.filter((c) => c.cmd === 'git' && c.args[2] === 'push').length, 0);
+  for (const call of world.calls.filter((c) => c.cmd === 'gh')) assert.deepEqual(call.args.slice(0, 3), ['api', '--method', 'GET']);
+};
+
+test('batch: tend asks for another action / refused with tend-first, exit 1, nothing pushed', async () => {
+  const { code, result, world } = await tend([{ ...listedPull(3, 'a'), ...failing }], {}, batchArgv);
+  assert.equal(code, 1);
+  assert.deepEqual(result, { created: false, reason: 'tend-first', detail: 'tend asks to fix pull request #3', kit: PINNED });
+  noWrite(world);
+});
+
+test('batch: no pull request needs a batch test / refused with nothing-to-test, exit 1, nothing pushed', async () => {
+  for (const pulls of [[], [listedPull(3, 'a', { draft: true })]]) {
+    const { code, result, world } = await tend(pulls, {}, batchArgv);
+    assert.equal(code, 1);
+    assert.deepEqual(result, { created: false, reason: 'nothing-to-test', kit: PINNED });
+    noWrite(world);
+  }
+});
+
+test('batch: a pull request cannot be evaluated / error, exit 1, no answer', async () => {
+  const { code, result, world } = await tend([listedPull(3, 'a')], { rest: { [`/repos/${REPO}/pulls/3/reviews`]: { message: 'Server Error' } } }, batchArgv);
+  assert.equal(code, 1);
+  assert.equal(result.error, 'collect-failed');
+  assert.equal(result.created, undefined);
+  noWrite(world);
+});
