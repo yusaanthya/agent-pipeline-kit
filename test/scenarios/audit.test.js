@@ -219,6 +219,22 @@ test('audit command: a GitHub query fails or answers something unexpected / coll
   }
 });
 
+test('audit command: the parents in the commit list loop / collect-failed that names the loop, no hang', async () => {
+  for (const loop of [
+    (c) => ({ ...c, parents: [{ sha: c.sha }] }),
+    (c) => (c.sha === sha(3) ? { ...c, parents: [{ sha: sha(4) }] } : c),
+  ]) {
+    const w = clean();
+    w.add(4, [3], AGENT);
+    w.state.edit = (path, body) => (/\/commits\?/.test(path) ? body.map(loop) : body);
+    const { code, result } = await audit(w);
+    assert.equal(code, 1);
+    assert.equal(result.error, 'collect-failed');
+    assert.match(result.detail, /first-parent history loops at/);
+    assert.equal(Object.hasOwn(result, 'findings'), false);
+  }
+});
+
 test('audit command: usage errors / exit 2, nothing queried', async () => {
   const base = ['audit', '--repo', 'owner/repo', '--base', 'preview/main'];
   for (const argv of [
