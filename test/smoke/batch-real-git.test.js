@@ -571,3 +571,30 @@ test('batch: a section rule, and the base adds a heading above the line the pull
   assert.match(result.reasons[0].detail, new RegExp(`docs/backlog\\.md.* on ${second.result.commit}$`));
   assert.equal(sh('for-each-ref', 'refs/agent-pipeline-kit'), '');
 });
+
+test('batch: two heads, and the base renamed the file the second edits to a floor path / each is judged on its own step: the first merges, the second is held', async () => {
+  pulls.get(72).state = 'closed';
+  const from = baseTip();
+  openPull(81, 'd', 'docs/d.md', 'd 81\n', from, '2026-11-13T00:00:00Z');
+  openPull(82, 'e', 'docs/e.md', 'e 82\n', from, '2026-11-14T00:00:00Z');
+  sh('checkout', '-q', '-B', 'main', from);
+  sh('mv', 'docs/e.md', 'CLAUDE.md');
+  commit('chore: owner renames another file');
+  sh('push', '-q', 'origin', 'main');
+  const built = await cli('batch');
+  assert.deepEqual(built.result.pulls.map((p) => p.pr), [81, 82]);
+  const batch = built.result.commit;
+  checks.set(batch, success());
+  // The first head's step changed only its own file: neither the second head's step nor the base's rename counts against it.
+  assert.equal(sh('diff', '--name-only', `${batch}~2`, `${batch}~1`), 'docs/d.md');
+  const first = await evaluate(81);
+  assert.equal(first.result.verdict, 'merge', JSON.stringify(first.result.reasons));
+  assert.equal(first.result.merge.batch, batch);
+  assert.deepEqual(codes((await evaluate(82)).result), ['batch-order']);
+  assert.equal((await cli('merge', ['--pr', '81'])).result.merged, true);
+  // The second head is next, and its step landed the edit in the renamed file.
+  assert.equal(sh('diff', '--name-only', `${batch}~1`, batch), 'CLAUDE.md');
+  const second = await evaluate(82);
+  assert.equal(second.result.verdict, 'hold:owner');
+  assert.deepEqual(second.result.reasons, [{ verdict: 'hold:owner', code: 'batch-step-rule', detail: `floor claude.md on ${batch}` }]);
+});
