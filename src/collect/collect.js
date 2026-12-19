@@ -516,3 +516,62 @@ export async function collectPick(options, deps) {
     return { manifestText, base: { ref: base, sha: baseSha }, entries, branches, pulls, claimDates, baseLog };
   });
 }
+
+// How many pages of the commit list the audit reads at most: 100 commits a page.
+const AUDIT_MAX_PAGES = 100;
+
+/**
+ * Gathers the input of the base audit from the GitHub API alone: no clone, no fetch,
+ * no write. The tip is read once, and the commit list and the pull requests are read
+ * after it, so that every merge up to that tip is in the list of pull requests.
+ * @param {{repo: string, base: string, from: string}} options
+ * @param {{run: Function}} deps
+ * @returns {Promise<import('../core/audit.js').AuditInput>} throws on any failed or unexpected API result
+ */
+export async function collectAudit(options, deps) {
+  const { repo, base, from } = options;
+  need(typeof repo === 'string' && REPO.test(repo) && !repo.split('/').some((part) => part === '.' || part === '..'), 'invalid repository name');
+  need(isRefName(base), `invalid ref name for the base branch: ${JSON.stringify(base)}`);
+  need(typeof from === 'string' && SHA.test(from), 'invalid start commit');
+  const gh = makeGithub(deps.run);
+  const tip = (await gh.get(`/repos/${repo}/git/ref/heads/${base}`))?.object?.sha;
+  need(typeof tip === 'string' && SHA.test(tip), 'the API returned an invalid tip for the base branch');
+
+  // The commits reachable from the tip, newest first, page by page, until the walk
+  // along first parents has every commit down to `from` or down to a root commit.
+  const bySha = new Map();
+  let at = tip;
+  const walk = () => {
+    while (at !== from && bySha.has(at)) {
+      const { parents } = bySha.get(at);
+      if (parents.length === 0) return true;
+      at = parents[0];
+    }
+    return at === from;
+  };
+  for (let page = 1; !walk(); page += 1) {
+    need(page <= AUDIT_MAX_PAGES, `the start commit is not within ${AUDIT_MAX_PAGES * 100} commits of the tip`);
+    const list = await gh.get(`/repos/${repo}/commits?sha=${tip}&per_page=100&page=${page}`);
+    need(Array.isArray(list), 'the API returned no commit list');
+    need(list.length > 0, `the commit list ended before commit ${at}`);
+    for (const c of list) {
+      need(typeof c?.sha === 'string' && SHA.test(c.sha), 'the API returned an invalid commit');
+      need(Array.isArray(c.parents) && c.parents.every((p) => typeof p?.sha === 'string' && SHA.test(p.sha)), 'the API returned invalid parents');
+      const verified = c.commit?.verification?.verified;
+      need(verified === true || verified === false, 'the API returned no signature verdict');
+      const login = c.committer?.login;
+      bySha.set(c.sha, { sha: c.sha, parents: c.parents.map((p) => p.sha), committerLogin: typeof login === 'string' ? login : null, verified });
+    }
+  }
+
+  const closed = await gh.paginate(`/repos/${repo}/pulls?state=closed&base=${encodeURIComponent(base)}`);
+  const pulls = [];
+  for (const pull of closed) {
+    need(Number.isSafeInteger(pull?.number) && SHA.test(pull.head?.sha ?? ''), 'the API returned an invalid pull request');
+    if (typeof pull.merged_at !== 'string') continue;
+    need(pull.base?.ref === base, 'the API returned a pull request into another base');
+    need(pull.merge_commit_sha === null || SHA.test(pull.merge_commit_sha ?? ''), 'the API returned an invalid merge commit SHA');
+    pulls.push({ number: pull.number, mergeCommitSha: pull.merge_commit_sha, headSha: pull.head.sha });
+  }
+  return { from, tip, commits: [...bySha.values()], pulls };
+}

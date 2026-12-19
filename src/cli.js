@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// agent-pipeline-gate: evaluate | replay | backtest | check-paths | hook | merge | tend | batch | pick.
+// agent-pipeline-gate: evaluate | replay | backtest | check-paths | hook | merge | tend | batch | pick | audit.
 import { readFile as fsReadFile, realpath } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildBatch, collect as realCollect, collectPaths, collectPick, collectTend } from './collect/collect.js';
+import { buildBatch, collect as realCollect, collectAudit, collectPaths, collectPick, collectTend } from './collect/collect.js';
 import { makeGithub } from './collect/github.js';
 import { isRefName } from './collect/git.js';
 import { run as realRun } from './collect/proc.js';
+import { auditBase } from './core/audit.js';
 import { parseManifest } from './core/manifest.js';
 import { pick } from './core/pick.js';
 import { batchTrailer, failedBatches, planBatch } from './core/batch.js';
@@ -23,6 +24,7 @@ const USAGE = [
   '       agent-pipeline-gate tend --repo OWNER/NAME --repo-dir DIR',
   '       agent-pipeline-gate batch --repo OWNER/NAME --repo-dir DIR',
   '       agent-pipeline-gate pick --repo OWNER/NAME --repo-dir DIR',
+  '       agent-pipeline-gate audit --repo OWNER/NAME --base BRANCH --from SHA',
 ];
 
 const COMMANDS = {
@@ -35,6 +37,7 @@ const COMMANDS = {
   tend: { required: ['repo', 'repo-dir'], optional: [] },
   batch: { required: ['repo', 'repo-dir'], optional: [] },
   pick: { required: ['repo', 'repo-dir'], optional: [] },
+  audit: { required: ['repo', 'base', 'from'], optional: [] },
 };
 
 const DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/;
@@ -68,6 +71,7 @@ function parseArgs(argv) {
   if (Object.hasOwn(opts, 'lane') && !/^[a-z][a-z0-9-]*$/.test(opts.lane)) throw new UsageError('--lane is not a valid lane name');
   if (Object.hasOwn(opts, 'base') && !isRefName(opts.base)) throw new UsageError('--base is not a valid branch name');
   if (Object.hasOwn(opts, 'head') && !/^[0-9a-f]{40}$/.test(opts.head)) throw new UsageError('--head must be a full 40-character commit SHA');
+  if (Object.hasOwn(opts, 'from') && !/^[0-9a-f]{40}$/.test(opts.from)) throw new UsageError('--from must be a full 40-character commit SHA');
   if (Object.hasOwn(opts, 'item')) {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(opts.item)) throw new UsageError('--item is not a valid queue item id');
     if (!Object.hasOwn(opts, 'lane')) throw new UsageError('--item requires --lane');
@@ -387,6 +391,20 @@ async function runPick(opts, io, kit) {
   return 0;
 }
 
+// Reports the commits on a base branch after `--from` that did not come from a pull
+// request merge GitHub made. Reads the GitHub API only and writes nothing.
+async function runAudit(opts, io, kit) {
+  let input;
+  try {
+    input = await collectAudit({ repo: opts.repo, base: opts.base, from: opts.from }, { run: io.run });
+  } catch (error) {
+    return queueError(io, kit, 'collect-failed', String(error?.message ?? error));
+  }
+  const { checked, findings } = auditBase(input);
+  io.out(JSON.stringify({ repo: opts.repo, base: opts.base, from: opts.from, tip: input.tip, checked, findings, kit }));
+  return findings.length === 0 ? 0 : 1;
+}
+
 /**
  * @param {string[]} argv
  * @param {object} [overrides] test seams: collect, run, readFile, stdin, out, err, cliDir, now
@@ -425,6 +443,7 @@ export async function main(argv, overrides = {}) {
   if (parsed.command === 'tend') return runTend(parsed.opts, io, kit);
   if (parsed.command === 'batch') return runBatch(parsed.opts, io, kit);
   if (parsed.command === 'pick') return runPick(parsed.opts, io, kit);
+  if (parsed.command === 'audit') return runAudit(parsed.opts, io, kit);
   return runOne(parsed.command, parsed.opts, io, kit);
 }
 
