@@ -276,7 +276,15 @@ It walks the first-parent history of `--base` from its tip back to the commit `-
 
 Use a fixed `--from`: a commit on the first-parent history of the base from which every later commit came through a pull request, and audit the whole range each time. A caller that moves `--from` forward to the last audited tip no longer notices a rewrite of what lies before it.
 
-What it does not tell: whether a pull request that GitHub merged should have been merged. A session that calls GitHub's merge on a pull request the gate would hold leaves a commit that is in order here; `backtest` replays those merges. The two together cover a base branch: `audit` for what arrived without a GitHub merge, `backtest` for what GitHub merged. A repository that lands pull requests by rebase or by a fast-forward push gets a finding for every such commit, so `audit` is of no use there.
+What it does not tell:
+
+- Whether a pull request that GitHub merged should have been merged. A session that calls GitHub's merge on a pull request the gate would hold leaves a commit that is in order here; `backtest` replays those merges. The two together cover a base branch: `audit` for what arrived without a GitHub merge, `backtest` for what GitHub merged.
+- A base moved to GitHub's test merge of a pull request. For an open pull request GitHub keeps a merge commit of the base and the head that it made and signed itself (`refs/pull/N/merge`). A push of that commit to the base makes GitHub show the pull request as merged. If GitHub then records that commit as the pull request's merge commit, it is in order here, and `backtest` lists it only when the gate would have held the pull request. What GitHub records after such a push has not been observed on a real repository.
+- A base moved back. `audit` reads the history the base has now, so a forced push to an earlier commit after `--from`, which only removes commits, gives no finding; nor does a branch that was deleted and created again at the same commit.
+
+GitHub's repository activity list (`GET /repos/OWNER/REPO/activity?ref=refs/heads/BRANCH`) records every update of a branch with its kind (`pr_merge`, `push`, `force_push`, `branch_deletion`, `branch_creation`), which covers the last two points; `audit` does not read it.
+
+A repository that lands pull requests by rebase or by a fast-forward push gets a finding for every such commit, so `audit` is of no use there.
 
 ## Install the hook
 
@@ -340,7 +348,7 @@ State at this commit. The gate is a guardrail against honest agent mistakes: an 
 
 **`batch`.** The kit's second write: one `git push`, without force, of a new `claude/batch-...` branch from the pinned kit commit only. It builds the commit with `git merge-tree` and `git commit-tree`, which work on objects: nothing is checked out. Two things of the clone still take part; see the residuals below. The required checks then run on that branch, so a workflow sees the merged code of several pull requests at once; this is the same exposure as CI on each pull request. A batch stands in for an up-to-date head only: every other condition is still evaluated on the pull request's own head.
 
-**`audit`.** A detective control, not a preventive one: it reads the GitHub API and reports commits on a base branch that GitHub's own merge of a pull request did not make. It rests on three facts as GitHub answers them: the tip of the branch, each commit's parents, committer account and signature verdict, and each merged pull request's merge commit and head. A pushed commit cannot carry GitHub's signature, a commit GitHub wrote outside a merge (the contents API, the web editor) is no pull request's merge commit, and a base moved to a pull request's head has that head as its merge commit. It does not judge a merge GitHub made: a session that calls the merge endpoint on a pull request the gate would hold is found by `backtest`, not here. How GitHub records a merge commit that was made elsewhere and pushed has not been observed on a real repository; such a commit is reported as `no-pull-request` or as `not-made-by-github`, whichever way GitHub records it.
+**`audit`.** A detective control, not a preventive one: it reads the GitHub API and reports commits on a base branch that GitHub's own merge of a pull request did not make. It rests on three facts as GitHub answers them: the tip of the branch, each commit's parents, committer account and signature verdict, and each merged pull request's merge commit and head. A pushed commit cannot carry GitHub's signature, a commit GitHub wrote through the contents API or the web editor is no pull request's merge commit, and a base moved to a pull request's head has that head as its merge commit. One commit GitHub makes and signs outside a merge is not covered: the test merge it keeps for an open pull request; see the residuals below. It does not judge a merge GitHub made: a session that calls the merge endpoint on a pull request the gate would hold is found by `backtest`, not here. How GitHub records a merge commit that was made elsewhere and pushed has not been observed on a real repository; such a commit is reported as `no-pull-request` or as `not-made-by-github`, whichever way GitHub records it.
 
 **Accepted residuals.** None is closed by the kit.
 
@@ -350,6 +358,9 @@ State at this commit. The gate is a guardrail against honest agent mistakes: an 
   - `git push` runs a `pre-push` hook if the clone has one, for example through `core.hooksPath`; `batch` does not pass `--no-verify`. A hook from the checked-out branch would run, and a failing one gives `batch-failed` on every run.
   - Two queue pull requests whose heads are the same commit: `batch` merges that commit twice, the gate rejects the result as `repeated-head`, and each run pushes one more branch. Claim commits make the heads of two items differ.
   - `git merge-tree` reads `.gitattributes` from the clone's worktree, and a merge driver runs if the clone's git configuration defines one. A `merge=` attribute there changes what merges cleanly, so the batch depends on what is checked out; a clone with other attributes judges the batch `tree-differs` and builds another.
+- Recorded from the review of the `audit` command and not fixed, because the inputs have not been seen in a real run; both are described under [Audit a base branch](#audit-a-base-branch):
+  - A base moved to GitHub's own test merge commit of an open pull request may give no finding.
+  - A base moved back to an earlier commit, or deleted and created again, gives no finding.
 - Between two merges of one batch the base holds a state that was tested only as part of the whole batch. If the rest of the batch never merges, that state stays until the next batch is tested on it.
 - A flaky required check splits a batch and can send a pull request to `fix` for a failure that is not its own.
 - One-call changes to gate inputs: un-drafting, removing a title marker, closing a halt issue, editing or deleting a Codex comment. The gate treats them as agent-writable inputs that can only remove a stop the owner set.

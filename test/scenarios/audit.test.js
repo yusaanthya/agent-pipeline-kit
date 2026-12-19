@@ -12,7 +12,8 @@ const AGENT = { login: 'agent', verified: false };
 function world() {
   const commits = new Map();
   const pulls = [];
-  const state = { tip: null, fail: null, calls: [] };
+  // `fail` makes a path answer with an error; `edit` changes the answer of a path before it is sent.
+  const state = { tip: null, fail: null, edit: null, calls: [] };
   const add = (n, parents, by = GITHUB) => { commits.set(sha(n), { parents: parents.map(sha), ...by }); state.tip = sha(n); return sha(n); };
   const pull = (number, merge, head, extra = {}) => pulls.push({
     number, merged_at: '2026-11-10T12:00:00Z', merge_commit_sha: merge === null ? null : sha(merge), head: { sha: sha(head) }, base: { ref: 'preview/main' }, ...extra,
@@ -31,7 +32,8 @@ function world() {
     }
     return order;
   };
-  const reply = (body, code = 0) => ({ stdout: Buffer.from(JSON.stringify(body)), stderr: Buffer.from(code === 0 ? '' : 'HTTP 500'), code });
+  const send = (body, code = 0) => ({ stdout: Buffer.from(JSON.stringify(body)), stderr: Buffer.from(code === 0 ? '' : 'HTTP 500'), code });
+  let reply = send;
   const run = async (cmd, args) => {
     state.calls.push({ cmd, args });
     if (cmd === 'git') {
@@ -42,6 +44,7 @@ function world() {
     assert.deepEqual(args.slice(0, 3), ['api', '--method', 'GET']);
     const path = args[args.length - 1];
     if (state.fail !== null && state.fail.test(path)) return reply({ message: 'error' }, 1);
+    reply = (body) => send(state.edit === null ? body : state.edit(path, body));
     let m;
     if (path === '/repos/owner/repo/git/ref/heads/preview/main') return reply({ ref: 'refs/heads/preview/main', object: { sha: state.tip } });
     if ((m = /^\/repos\/owner\/repo\/commits\?sha=([0-9a-f]{40})&per_page=100&page=(\d+)$/.exec(path))) {
@@ -191,6 +194,29 @@ test('audit command: a GitHub query fails or answers something unexpected / coll
   const w = clean();
   w.pull(14, 2, 21, { base: { ref: 'main' } });
   assert.equal((await audit(w)).result.error, 'collect-failed');
+  // Answers of an unexpected shape: each is an error, never a commit or pull request taken as it is.
+  const commitList = (change) => (path, body) => (/\/commits\?/.test(path) ? change(body) : body);
+  const pullList = (change) => (path, body) => (/\/pulls\?/.test(path) ? change(body) : body);
+  for (const edit of [
+    (path, body) => (/\/git\/ref\//.test(path) ? { object: { sha: 'main' } } : body),
+    commitList(() => ({ message: 'not a list' })),
+    commitList(() => []),
+    commitList((list) => list.map((c) => ({ ...c, commit: {} }))),
+    commitList((list) => list.map((c) => ({ ...c, commit: { verification: { verified: 'yes' } } }))),
+    commitList((list) => list.map((c) => ({ ...c, parents: [{ sha: 'abc' }] }))),
+    commitList((list) => list.map((c) => ({ ...c, sha: 'abc' }))),
+    pullList((list) => list.map((p) => ({ ...p, merge_commit_sha: 'abc' }))),
+    pullList((list) => list.map((p) => ({ ...p, head: {} }))),
+    pullList((list) => list.map((p) => ({ ...p, number: '11' }))),
+  ]) {
+    const bad = clean();
+    bad.add(4, [3], AGENT);
+    bad.state.edit = edit;
+    const { code, result } = await audit(bad);
+    assert.equal(code, 1);
+    assert.equal(result.error, 'collect-failed', JSON.stringify(result));
+    assert.equal(Object.hasOwn(result, 'findings'), false);
+  }
 });
 
 test('audit command: usage errors / exit 2, nothing queried', async () => {
