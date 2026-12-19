@@ -124,7 +124,7 @@ For merges, start by backtesting and running the gate in shadow mode. During ove
 
 ## Run the gate
 
-Use Node.js 22 or newer, Git, and an authenticated GitHub CLI (`gh`) with read access to the target repository, and write access for `merge`. Use a trusted local clone of the target repository with `origin` pointing to that same repository and enough history to resolve the relevant commits. There are no npm dependencies to install.
+Use Node.js 22 or newer, Git, and an authenticated GitHub CLI (`gh`) with read access to the target repository, and write access for `merge`. Except for `audit`, use a trusted local clone of the target repository with `origin` pointing to that same repository and enough history to resolve the relevant commits. There are no npm dependencies to install.
 
 Run from the kit checkout and replace the repository, PR number, clone path, and dates with your own values. These commands assume a configured queue lane targeting `preview`. For live evaluation, pick an open PR with a `claude/item-<id>` head. For replay, pick a merged PR.
 
@@ -135,6 +135,7 @@ node src/cli.js backtest --repo OWNER/REPO --repo-dir /path/to/repo --since 2026
 node src/cli.js check-paths --repo OWNER/REPO --repo-dir /path/to/repo --base main --head 0123456789abcdef0123456789abcdef01234567 --lane nightly
 node src/cli.js merge --repo OWNER/REPO --pr 123 --repo-dir /path/to/repo
 node src/cli.js batch --repo OWNER/REPO --repo-dir /path/to/repo
+node src/cli.js audit --repo OWNER/REPO --base preview --from 0123456789abcdef0123456789abcdef01234567
 npm test
 ```
 
@@ -142,9 +143,10 @@ npm test
 - `replay` reconstructs a verdict for one merged PR. A caller lane is inferred from an exact `Auto-Merged-By:` line in the merge commit message that identifies one configured caller lane. Before cutover, configure every merging routine to stamp the lane of the PR it merges, including when another routine handles that lane.
 - `backtest` runs replay for PRs merged from `--since` inclusive to `--until` exclusive. The optional `--base` filters by target branch. It emits one JSON line per PR and a final summary. `anomalies` lists marked merges with a verdict other than `merge`, and `unmarkedNotMerge` lists such verdicts on unmarked merges. PRs whose evidence collection failed appear in both lists because their marker is unknown.
 - `check-paths` reports whether the change-set conditions of `evaluate` would hold a head commit that has no pull request, such as an unpushed commit in the clone, against a base branch fetched from `origin`. It checks nothing else, so the result is `clear` or a `hold:*` or `blocked:*` result, never `merge`. Without `--lane` the lane conditions are skipped. `--item ID` with a queue lane exempts that item's own report.
+- `audit` reports the commits on a base branch that did not come from a pull request merge GitHub made; see [Audit a base branch](#audit-a-base-branch). It needs no clone.
 - `merge` is the unattended merge path for a session that has no merge tool. It takes `--repo`, `--pr` and `--repo-dir` and no other option, so `--lane` and `--manifest` are usage errors. It evaluates the pull request as the hook does for a merge call whose `commit_message` is exactly the selected lane's marker: the manifest comes from the default branch, a queue lane from the `claude/item-<id>` head, otherwise the caller lane whose `title_prefix` the title starts with. When the verdict is `merge` and the commit of the kit checkout that runs the command equals the `kit` of that manifest, it makes one call, `PUT /repos/OWNER/NAME/pulls/N/merge`, with `merge_method` the verdict's method, `sha` the verdict's `expectedHeadSha`, `commit_title` the pull request title followed by ` (#N)`, as GitHub's own squash merge writes it, and `commit_message` the verdict's marker line, followed by the line `Batch-Tested: <commit>` when the verdict's `merge` has a `batch` ([Batch tests](#batch-tests)). It does not retry. It prints one JSON object: the verdict's fields plus `kit` and `merged`, and exits `0` only after a merge. When GitHub answers `merged: true` with a 40-character `sha`, `merged` is `true`, `mergeCommit` is that SHA, and the result has no `reason`. In every other case `merged` is `false` and it exits `1`. For a verdict other than `merge` nothing is written, and `reasons` say why. For a kit checkout that is not the pinned commit, or whose commit cannot be read, nothing is written and `reason` is `kit-mismatch`. For a failed write, or an answer that does not report a merge, `reason` is `merge-failed`. `detail` names the failure. A write that times out after GitHub merged the pull request also reports `merged: false`, so look at the pull request before you run it again.
 
-`evaluate` and `replay` emit a JSON object and exit `0` for `merge` or `1` for any other verdict. `merge` exits `0` only when it merged the pull request and `1` otherwise. `check-paths` exits `0` for `clear` and `1` otherwise. `backtest` exits `0` after producing a summary even if it found anomalies, so inspect the JSON. It exits `1` if collecting the PR list fails. Invalid arguments exit `2`.
+`evaluate` and `replay` emit a JSON object and exit `0` for `merge` or `1` for any other verdict. `merge` exits `0` only when it merged the pull request and `1` otherwise. `check-paths` exits `0` for `clear` and `1` otherwise. `backtest` exits `0` after producing a summary even if it found anomalies, so inspect the JSON. It exits `1` if collecting the PR list fails. `audit` exits `0` without findings and `1` with a finding or a failed query. Invalid arguments exit `2`.
 
 ## Try an interactive review offline
 
@@ -249,6 +251,33 @@ When several batches hold the head, the strongest decides: passed and next, then
 
 A failed check that passes when run again looks like a failing pull request: the batch is split, and a pull request can be sent to `fix` for a failure that is not its own. The kit does not run a batch twice.
 
+## Audit a base branch
+
+The gate decides merges; it does not see a push. Where the base branch has no branch protection, a session can still move it with `git push` or a REST write, and only a prompt rule or a hook stands in the way. `audit` reports afterwards whether that happened:
+
+```sh
+node src/cli.js audit --repo OWNER/REPO --base preview --from 0123456789abcdef0123456789abcdef01234567
+```
+
+It walks the first-parent history of `--base` from its tip back to the commit `--from`, which is not checked itself, and checks every commit on the way. A commit is in order when it is the merge commit of a merged pull request into that base, is not that pull request's own head, and was committed and signed by GitHub (`web-flow`, with a signature GitHub reports as verified), as GitHub's squash merges and merge commits are. It prints one JSON object and exits `0` without findings and `1` with any:
+
+```json
+{"repo": "OWNER/REPO", "base": "preview", "from": "<sha>", "tip": "<sha>", "checked": 125, "findings": [{"commit": "<sha>", "reason": "no-pull-request"}], "kit": "<sha>"}
+```
+
+| `reason` | What happened |
+| --- | --- |
+| `no-pull-request` | No merged pull request into the base has this commit as its merge commit: a direct push, or a file written through the contents API or the web editor. |
+| `pushed-head` | The commit is the head of the pull request it merged: the base was moved to the head, which GitHub then shows as merged. `pr` names the pull request. |
+| `not-made-by-github` | GitHub did not commit and sign it: a merge made elsewhere and pushed, which GitHub also shows as merged. `pr` names the pull request. |
+| `start-not-in-history` | The walk reached a commit without parents and never met `--from`: the history of the base was rewritten, or `--from` was never on its first-parent history. Every commit on the way is checked and reported as well. |
+
+`audit` takes `--repo`, `--base` and `--from` and no other option. It reads the GitHub API only (the tip of the branch, the commit list from that tip, the closed pull requests into the base), needs no clone, reads no manifest and writes nothing. A failed or unexpected answer gives `{"error": "collect-failed", ...}` and exit `1`, never a partial list; so does a `--from` more than 10,000 commits behind the tip.
+
+Use a fixed `--from`: a commit on the first-parent history of the base from which every later commit came through a pull request, and audit the whole range each time. A caller that moves `--from` forward to the last audited tip no longer notices a rewrite of what lies before it.
+
+What it does not tell: whether a pull request that GitHub merged should have been merged. A session that calls GitHub's merge on a pull request the gate would hold leaves a commit that is in order here; `backtest` replays those merges. The two together cover a base branch: `audit` for what arrived without a GitHub merge, `backtest` for what GitHub merged. A repository that lands pull requests by rebase or by a fast-forward push gets a finding for every such commit, so `audit` is of no use there.
+
 ## Install the hook
 
 The hook blocks an agent's GitHub merge tool call unless the gate says `merge` for that pull request. It runs before the call, allows non-merge tools untouched, and never asks: it exits `0` to allow or `2` to block, with one line on stderr naming the verdict and its first reason. The call must also match the verdict: `expectedHeadSha` equal to the verdict's head, `merge_method` `squash`, and a `commit_message` that contains the lane marker (`Auto-Merged-By: ...`) as an exact line and, when the verdict's `merge` has a `batch`, the line `Batch-Tested: <that commit>`. Any failure blocks, including a missing manifest or kit commit, a `gh` or `git` error, a gate crash and malformed tool input. The merge tool is matched by name, `mcp__<server>__merge_pull_request`. A pull request whose head is not a queue branch gets its caller lane from the manifest: the lane whose `title_prefix` the pull request title starts with. The call's `commit_message` must then contain that lane's marker as an exact line, and a message with another lane's marker or none holds with `lane-marker-mismatch`. No matching prefix holds with `no-lane`. A title that starts with `[FAILED]` or `[NEEDS-DECISION]` matches no plain prefix, and a title that merely contains either still holds. Only the hook and `merge` select a lane this way; `evaluate`, `replay`, `backtest` and `check-paths` do not.
@@ -311,9 +340,11 @@ State at this commit. The gate is a guardrail against honest agent mistakes: an 
 
 **`batch`.** The kit's second write: one `git push`, without force, of a new `claude/batch-...` branch from the pinned kit commit only. It builds the commit with `git merge-tree` and `git commit-tree`, which work on objects: nothing is checked out. Two things of the clone still take part; see the residuals below. The required checks then run on that branch, so a workflow sees the merged code of several pull requests at once; this is the same exposure as CI on each pull request. A batch stands in for an up-to-date head only: every other condition is still evaluated on the pull request's own head.
 
+**`audit`.** A detective control, not a preventive one: it reads the GitHub API and reports commits on a base branch that GitHub's own merge of a pull request did not make. It rests on three facts as GitHub answers them: the tip of the branch, each commit's parents, committer account and signature verdict, and each merged pull request's merge commit and head. A pushed commit cannot carry GitHub's signature, a commit GitHub wrote outside a merge (the contents API, the web editor) is no pull request's merge commit, and a base moved to a pull request's head has that head as its merge commit. It does not judge a merge GitHub made: a session that calls the merge endpoint on a pull request the gate would hold is found by `backtest`, not here. How GitHub records a merge commit that was made elsewhere and pushed has not been observed on a real repository; such a commit is reported as `no-pull-request` or as `not-made-by-github`, whichever way GitHub records it.
+
 **Accepted residuals.** None is closed by the kit.
 
-- A merge or push that does not pass the hook, including `gh api`, and a changed hook or manifest by someone who can write to the repository.
+- A merge or push that does not pass the hook, including `gh api`, and a changed hook or manifest by someone who can write to the repository. `audit` reports such a push to a base branch afterwards; it does not stop it.
 - A hook command gated on an environment variable does not run where the variable is missing, so the merge is not gated there.
 - Recorded from the review of the batch change and not fixed, because the inputs have not been seen in a real run:
   - `git push` runs a `pre-push` hook if the clone has one, for example through `core.hooksPath`; `batch` does not pass `--no-verify`. A hook from the checked-out branch would run, and a failing one gives `batch-failed` on every run.
