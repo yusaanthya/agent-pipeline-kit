@@ -91,12 +91,13 @@ async function readBatch(git, commit, expectedBase) {
     if (!merged.clean || merged.tree !== tree) return invalid('tree-differs');
     trees.push(tree);
   }
-  return { commit, valid: true, baseSha, baseTree: await git.tree(baseSha), heads, trees };
+  return { commit, valid: true, baseSha, baseTree: await git.tree(baseSha), heads, trees, steps };
 }
 
 // The batch facts of a queue pull request: the batches built on the base tip
 // and the batch a commit message names (live: the base tip's; replay: the merge commit's).
-async function gatherBatch({ repo, replay, baseSha, mergeCommit, mergeMessage }, { gh, git, state }) {
+// A batch that holds the pull request's head also says what that head's step changed.
+async function gatherBatch({ repo, replay, baseSha, headSha, manifestText, mergeCommit, mergeMessage }, { gh, git, state }) {
   const baseTree = await git.tree(baseSha);
   const trailer = trailerOf(replay ? mergeMessage : await git.message(baseSha));
   const mergedTree = replay ? await git.tree(mergeCommit) : null;
@@ -109,8 +110,12 @@ async function gatherBatch({ repo, replay, baseSha, mergeCommit, mergeMessage },
     // A commit that cannot be fetched is a failed query, never a missing batch: the
     // evaluation fails, so that a lost connection cannot lift what the batch would stop.
     await git.fetch([`+${f.commit}:${ref}`]);
-    const batch = await readBatch(git, f.commit, f.base);
-    if (batch.valid) batch.checkRuns = await gh.paginate(`/repos/${repo}/commits/${f.commit}/check-runs?filter=all`, 'check_runs');
+    const { steps, ...batch } = await readBatch(git, f.commit, f.base);
+    if (batch.valid) {
+      batch.checkRuns = await gh.paginate(`/repos/${repo}/commits/${f.commit}/check-runs?filter=all`, 'check_runs');
+      const step = steps.find((s) => s.head === headSha);
+      if (step) batch.change = await readChanges(git, step.before, step.commit, manifestText);
+    }
     batches.push(batch);
   }
   return { baseTree, trailer, mergedTree, batches };
@@ -257,7 +262,7 @@ async function gather({ repo, prNumber, callerLane, titleLane, replay, manifestF
   // Batch tests are read only for a queue pull request of a lane that sets max_batch.
   const queueSpec = parsedManifest.ok ? Object.values(parsedManifest.manifest.lanes).find((lane) => lane.kind === 'queue') : undefined;
   if (queue && typeof queueSpec?.max_batch === 'number') {
-    input.batch = await gatherBatch({ repo, replay, baseSha, mergeCommit, mergeMessage }, { gh, git, state });
+    input.batch = await gatherBatch({ repo, replay, baseSha, headSha, manifestText, mergeCommit, mergeMessage }, { gh, git, state });
   }
 
   // 8. REST lists, every page.
