@@ -28,8 +28,7 @@ export const baselineManifest = () => ({
       kind: 'queue',
       base: 'main',
       auto_merge: true,
-      tier: { default: 'auto', strong_review: [] },
-      max_changed_lines: null,
+      tier: { default: 'hold', auto: ['**'] },
       marker: 'Auto-Merged-By: test-runner',
     },
   },
@@ -57,7 +56,6 @@ export function baseline() {
     schema: 1,
     repo: 'owner/repo',
     manifestText: JSON.stringify(baselineManifest()),
-    callerLane: null,
     asOf: null,
     pr: {
       number: 7,
@@ -93,31 +91,6 @@ export function editManifest(input, fn) {
   const manifest = JSON.parse(input.manifestText);
   fn(manifest);
   input.manifestText = JSON.stringify(manifest);
-  return input;
-}
-
-/** A manifest with the queue lane `runner` and a caller lane `nightly`. */
-export function withCaller(input, laneExtra = {}) {
-  return editManifest(input, (m) => {
-    m.lanes.nightly = {
-      kind: 'caller',
-      base: 'main',
-      auto_merge: true,
-      tier: { default: 'auto', strong_review: [] },
-      max_changed_lines: null,
-      marker: 'Auto-Merged-By: test-nightly',
-      ...laneExtra,
-    };
-  });
-}
-
-/** Turns a baseline into a caller-lane pull request. */
-export function asCaller(input, laneExtra = {}) {
-  withCaller(input, laneExtra);
-  input.callerLane = 'nightly';
-  input.pr.headRef = 'feature/x';
-  input.files = [file('src/x.go', { added: 3, deleted: 1 })];
-  delete input.queueItemText;
   return input;
 }
 

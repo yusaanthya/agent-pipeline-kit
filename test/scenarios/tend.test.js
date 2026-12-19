@@ -11,7 +11,7 @@ const failing = { checks: [checkRun({ conclusion: 'failure' })] };
 const promotion = { number: 90, state: 'open', head: { ref: 'preview', repo: { full_name: REPO } }, base: { ref: 'main' }, created_at: '2026-11-01T00:00:00Z' };
 const manifestWith = (lane) => JSON.stringify({
   schema: 1, kit: 'a'.repeat(40), checks: ['check'], codex_clean: 'no_blocking', hold_paths: [],
-  lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'auto', strong_review: [] }, max_changed_lines: null, marker: 'Auto-Merged-By: test-runner', ...lane } },
+  lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'hold', auto: ['**'] }, marker: 'Auto-Merged-By: test-runner', ...lane } },
 });
 // Every private ref a collector fetched was deleted: three per collector run.
 const refsDeleted = (world, runs) => {
@@ -125,10 +125,10 @@ test('tend: evaluating a later pull request fails after one was skipped / error,
   refsDeleted(world, 3);
 });
 
-test('tend: the manifest has no queue lane, or is not valid JSON / error, exit 1', async () => {
+test('tend: the manifest lane is not a queue lane, or the manifest is not valid JSON / error, exit 1', async () => {
   const caller = JSON.parse(manifestWith({}));
   caller.lanes.runner.kind = 'caller';
-  for (const [text, error] of [[JSON.stringify(caller), 'no-queue-lane'], ['{not json', 'manifest-json']]) {
+  for (const [text, error] of [[JSON.stringify(caller), 'manifest-invalid'], ['{not json', 'manifest-json']]) {
     const { code, result } = await tend([listedPull(3, 'a')], { blobs: { [trustManifestKey]: text } });
     assert.equal(code, 1);
     assert.equal(result.error, error);
@@ -145,40 +145,7 @@ for (const [name, argv] of [
     const { code, out, err, world } = await tend([], {}, argv);
     assert.equal(code, 2);
     assert.deepEqual(out, []);
-    assert.match(err.join('\n'), /usage: agent-pipeline-gate evaluate[\s\S]*agent-pipeline-gate tend [\s\S]*agent-pipeline-gate batch [\s\S]*agent-pipeline-gate pick /);
+    assert.match(err.join('\n'), /usage: agent-pipeline-gate evaluate[\s\S]*agent-pipeline-gate tend [\s\S]*agent-pipeline-gate pick /);
     assert.equal(world.calls.length, 0);
   });
 }
-
-// `batch` builds what `tend` asks for. With the fake world no lane sets max_batch,
-// so `tend` never asks for a batch; the batches themselves run against real git
-// in test/smoke/batch-real-git.test.js.
-const batchArgv = ['batch', '--repo', REPO, '--repo-dir', '/work/clone'];
-const noWrite = (world) => {
-  assert.equal(world.calls.filter((c) => c.cmd === 'git' && c.args[2] === 'push').length, 0);
-  for (const call of world.calls.filter((c) => c.cmd === 'gh')) assert.deepEqual(call.args.slice(0, 3), ['api', '--method', 'GET']);
-};
-
-test('batch: tend asks for another action / refused with tend-first, exit 1, nothing pushed', async () => {
-  const { code, result, world } = await tend([{ ...listedPull(3, 'a'), ...failing }], {}, batchArgv);
-  assert.equal(code, 1);
-  assert.deepEqual(result, { created: false, reason: 'tend-first', detail: 'tend asks to fix pull request #3', kit: PINNED });
-  noWrite(world);
-});
-
-test('batch: no pull request needs a batch test / refused with nothing-to-test, exit 1, nothing pushed', async () => {
-  for (const pulls of [[], [listedPull(3, 'a', { draft: true })]]) {
-    const { code, result, world } = await tend(pulls, {}, batchArgv);
-    assert.equal(code, 1);
-    assert.deepEqual(result, { created: false, reason: 'nothing-to-test', kit: PINNED });
-    noWrite(world);
-  }
-});
-
-test('batch: a pull request cannot be evaluated / error, exit 1, no answer', async () => {
-  const { code, result, world } = await tend([listedPull(3, 'a')], { rest: { [`/repos/${REPO}/pulls/3/reviews`]: { message: 'Server Error' } } }, batchArgv);
-  assert.equal(code, 1);
-  assert.equal(result.error, 'collect-failed');
-  assert.equal(result.created, undefined);
-  noWrite(world);
-});

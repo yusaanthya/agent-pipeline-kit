@@ -104,7 +104,7 @@ export function parseItem(name, text) {
 export function queueLane(manifestText) {
   const parsed = parseManifest(manifestText);
   if (!parsed.ok) return { ok: false, error: parsed.code, detail: parsed.errors[0] };
-  const name = Object.keys(parsed.manifest.lanes).find((n) => parsed.manifest.lanes[n].kind === 'queue');
-  if (name === undefined) return { ok: false, error: 'no-queue-lane', detail: 'the manifest has no queue lane' };
+  // A valid manifest has exactly one lane, and it is a queue lane.
+  const [name] = Object.keys(parsed.manifest.lanes);
   return { ok: true, name, lane: parsed.manifest.lanes[name] };
 }

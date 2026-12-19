@@ -224,72 +224,61 @@ for (const row of [
   });
 }
 
-// Reason mapping for both `codex_clean` modes.
+// Reason mapping.
 const st = (state, code = null, extra = {}) => ({
   state, code, hasAnyFindings: null, hasUnresolvedFindings: null, securityReview: null, editedAfterAsOf: false, ...extra,
 });
 
 const reasonRows = [
-  { name: 'pending no-summary', s: st('pending', 'no-summary'), nb: ['wait:codex', 'no-summary'], nf: ['wait:codex', 'no-summary'] },
-  { name: 'pending stale-review', s: st('pending', 'stale-review'), nb: ['wait:codex', 'stale-review'], nf: ['wait:codex', 'stale-review'] },
-  { name: 'pending review-incomplete', s: st('pending', 'review-incomplete'), nb: ['wait:codex', 'review-incomplete'], nf: ['wait:codex', 'review-incomplete'] },
-  { name: 'error ambiguous-summaries', s: st('error', 'ambiguous-summaries'), nb: ['blocked:codex', 'ambiguous-summaries'], nf: ['blocked:codex', 'ambiguous-summaries'] },
-  { name: 'error unsupported-format', s: st('error', 'unsupported-format'), nb: ['blocked:codex', 'unsupported-format'], nf: ['blocked:codex', 'unsupported-format'] },
-  { name: 'error invalid-state', s: st('error', 'invalid-state'), nb: ['blocked:codex', 'invalid-state'], nf: ['blocked:codex', 'invalid-state'] },
-  { name: 'error review-status', s: st('error', 'review-status'), nb: ['blocked:codex', 'review-status'], nf: ['blocked:codex', 'review-status'] },
-  { name: 'error invalid-findings-state', s: st('error', 'invalid-findings-state'), nb: ['blocked:codex', 'invalid-findings-state'], nf: ['blocked:codex', 'invalid-findings-state'] },
-  { name: 'error finding-missing-original-commit', s: st('error', 'finding-missing-original-commit'), nb: ['blocked:codex', 'finding-missing-original-commit'], nf: ['blocked:codex', 'finding-missing-original-commit'] },
-  { name: 'error finding-unclassified', s: st('error', 'finding-unclassified'), nb: ['blocked:codex', 'finding-unclassified'], nf: ['fix:codex', 'finding-unclassified'] },
-  { name: 'error findings-unverified', s: st('error', 'findings-unverified'), nb: ['blocked:codex', 'findings-unverified'], nf: ['fix:codex', 'findings-unverified'] },
-  { name: 'blocking p0-p1', s: st('blocking', 'p0-p1'), nb: ['fix:codex', 'p0-p1'], nf: ['fix:codex', 'p0-p1'] },
-  { name: 'blocking changes-requested', s: st('blocking', 'changes-requested'), nb: ['fix:codex', 'changes-requested'], nf: ['fix:codex', 'changes-requested'] },
-  { name: 'advisory', s: st('advisory'), nb: null, nf: ['fix:codex', 'finding-present'] },
-  { name: 'clean', s: st('clean'), nb: null, nf: null },
+  { name: 'pending no-summary', s: st('pending', 'no-summary'), want: ['wait:codex', 'no-summary'] },
+  { name: 'pending stale-review', s: st('pending', 'stale-review'), want: ['wait:codex', 'stale-review'] },
+  { name: 'pending review-incomplete', s: st('pending', 'review-incomplete'), want: ['wait:codex', 'review-incomplete'] },
+  { name: 'error ambiguous-summaries', s: st('error', 'ambiguous-summaries'), want: ['blocked:codex', 'ambiguous-summaries'] },
+  { name: 'error unsupported-format', s: st('error', 'unsupported-format'), want: ['blocked:codex', 'unsupported-format'] },
+  { name: 'error invalid-state', s: st('error', 'invalid-state'), want: ['blocked:codex', 'invalid-state'] },
+  { name: 'error review-status', s: st('error', 'review-status'), want: ['blocked:codex', 'review-status'] },
+  { name: 'error invalid-findings-state', s: st('error', 'invalid-findings-state'), want: ['blocked:codex', 'invalid-findings-state'] },
+  { name: 'error finding-missing-original-commit', s: st('error', 'finding-missing-original-commit'), want: ['blocked:codex', 'finding-missing-original-commit'] },
+  { name: 'error finding-unclassified', s: st('error', 'finding-unclassified'), want: ['blocked:codex', 'finding-unclassified'] },
+  { name: 'error findings-unverified', s: st('error', 'findings-unverified'), want: ['blocked:codex', 'findings-unverified'] },
+  { name: 'blocking p0-p1', s: st('blocking', 'p0-p1'), want: ['fix:codex', 'p0-p1'] },
+  { name: 'blocking changes-requested', s: st('blocking', 'changes-requested'), want: ['fix:codex', 'changes-requested'] },
+  { name: 'advisory', s: st('advisory'), want: null },
+  { name: 'clean', s: st('clean'), want: null },
 ];
 
 for (const row of reasonRows) {
-  for (const [mode, key] of [['no_blocking', 'nb'], ['no_findings', 'nf']]) {
-    test(`codexReason ${row.name} under ${mode}`, () => {
-      const reason = codexReason(row.s, mode);
-      if (row[key] === null) {
-        assert.equal(reason, null);
-      } else {
-        assert.equal(reason.verdict, row[key][0]);
-        assert.equal(reason.code, row[key][1]);
-      }
-    });
-  }
+  test(`codexReason ${row.name}`, () => {
+    const reason = codexReason(row.s);
+    if (row.want === null) {
+      assert.equal(reason, null);
+    } else {
+      assert.equal(reason.verdict, row.want[0]);
+      assert.equal(reason.code, row.want[1]);
+    }
+  });
 }
 
 const doneNoFindings = { status: 'completed', has_any_findings: false };
 const securityRows = [
-  { name: 'absent', sec: null, nf: null },
-  { name: 'undefined', sec: undefined, nf: null },
-  { name: 'status null', sec: { status: null, has_any_findings: null }, nf: null },
-  { name: 'running', sec: { status: 'running' }, nf: ['wait:codex', 'security-review-incomplete'] },
-  { name: 'pending', sec: { status: 'pending' }, nf: ['wait:codex', 'security-review-incomplete'] },
-  { name: 'queued', sec: { status: 'queued' }, nf: ['wait:codex', 'security-review-incomplete'] },
-  { name: 'failed', sec: { status: 'failed' }, nf: ['blocked:codex', 'security-review-status'] },
-  { name: 'completed with findings', sec: { status: 'completed', has_any_findings: true }, nf: ['fix:codex', 'security-findings'] },
-  { name: 'completed, findings flag null', sec: { status: 'completed', has_any_findings: null }, nf: ['fix:codex', 'security-findings'] },
-  { name: 'completed, findings flag missing', sec: { status: 'completed' }, nf: ['fix:codex', 'security-findings'] },
-  { name: 'completed, findings flag a string', sec: { status: 'completed', has_any_findings: 'false' }, nf: ['fix:codex', 'security-findings'] },
-  { name: 'completed without findings', sec: doneNoFindings, nf: null },
-  { name: 'a non-object value', sec: 'completed', nf: ['blocked:codex', 'security-review-status'] },
-  { name: 'a numeric status', sec: { status: 5 }, nf: ['blocked:codex', 'security-review-status'] },
+  { name: 'absent', sec: null },
+  { name: 'undefined', sec: undefined },
+  { name: 'status null', sec: { status: null, has_any_findings: null } },
+  { name: 'running', sec: { status: 'running' } },
+  { name: 'pending', sec: { status: 'pending' } },
+  { name: 'queued', sec: { status: 'queued' } },
+  { name: 'failed', sec: { status: 'failed' } },
+  { name: 'completed with findings', sec: { status: 'completed', has_any_findings: true } },
+  { name: 'completed, findings flag null', sec: { status: 'completed', has_any_findings: null } },
+  { name: 'completed, findings flag missing', sec: { status: 'completed' } },
+  { name: 'completed, findings flag a string', sec: { status: 'completed', has_any_findings: 'false' } },
+  { name: 'completed without findings', sec: doneNoFindings },
+  { name: 'a non-object value', sec: 'completed' },
+  { name: 'a numeric status', sec: { status: 5 } },
 ];
 
 for (const row of securityRows) {
-  test(`codexReason security review ${row.name}: no_findings`, () => {
-    const reason = codexReason(st('clean', null, { securityReview: row.sec }), 'no_findings');
-    if (row.nf === null) assert.equal(reason, null);
-    else assert.deepEqual([reason.verdict, reason.code], row.nf);
-  });
-  test(`codexReason security review ${row.name}: ignored under no_blocking`, () => {
-    assert.equal(codexReason(st('clean', null, { securityReview: row.sec }), 'no_blocking'), null);
+  test(`codexReason security review ${row.name}: ignored`, () => {
+    assert.equal(codexReason(st('clean', null, { securityReview: row.sec })), null);
   });
 }
-
-test('codexReason rejects an unknown mode', () => {
-  assert.throws(() => codexReason(st('clean'), 'strict'));
-});

@@ -1,11 +1,7 @@
 // The input collector reads GitHub REST and git objects to build a GateInput.
 // It holds no decisions and never checks out or executes pull request code.
-// `buildBatch` is its one writer: it pushes a batch test branch.
 import { firstParentPath } from '../core/audit.js';
-import { batchBranch, trailerOf } from '../core/batch.js';
-import {
-  BATCH_BASE_LINE, BATCH_BRANCH, BATCH_BRANCH_PREFIX, BATCH_MAX_STEPS, CONTENT_MAX_BYTES, HALT_LABEL, QUEUE_BRANCH, QUEUE_DIR,
-} from '../core/constants.js';
+import { CONTENT_MAX_BYTES, HALT_LABEL, QUEUE_BRANCH, QUEUE_DIR } from '../core/constants.js';
 import { contentTargets } from '../core/content.js';
 import { parseManifest } from '../core/manifest.js';
 import { claimsWithoutPull } from '../core/pick.js';
@@ -14,7 +10,6 @@ import { isRefName, makeGit } from './git.js';
 import { makeGithub } from './github.js';
 
 const REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
-const LANE_NAME = /^[a-z][a-z0-9-]*$/;
 const SHA = /^[0-9a-f]{40}$/;
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const MANIFEST_PATH = '.agent-line/manifest.json';
@@ -24,19 +19,18 @@ function need(condition, message) {
 }
 
 /**
- * @param {{repo: string, prNumber: number, repoDir: string, callerLane?: string|null, titleLane?: {commitMessage: string|null, selfMarker?: boolean}|null, replay?: boolean, manifestFile?: string|null}} options
+ * @param {{repo: string, prNumber: number, repoDir: string, replay?: boolean, manifestFile?: string|null}} options
  * @param {{run: Function, readFile: (path: string) => Promise<string>, pid?: number}} deps
  * @returns {Promise<import('../core/verdict.js').GateInput>} throws on any failed or unexpected API or git result
  */
 export async function collect(options, deps) {
-  const { repo, prNumber, repoDir, callerLane = null, titleLane = null, replay = false, manifestFile = null } = options;
+  const { repo, prNumber, repoDir, replay = false, manifestFile = null } = options;
   need(typeof repo === 'string' && REPO.test(repo) && !repo.split('/').some((part) => part === '.' || part === '..'), 'invalid repository name');
   need(Number.isSafeInteger(prNumber) && prNumber > 0, 'invalid pull request number');
   need(typeof repoDir === 'string' && repoDir !== '' && !repoDir.includes('\0'), 'invalid repository directory');
-  need(callerLane === null || (typeof callerLane === 'string' && LANE_NAME.test(callerLane)), 'invalid lane name');
 
   const gh = makeGithub(deps.run);
-  return withRefs(deps, repoDir, (git, refs, state) => gather({ repo, prNumber, callerLane, titleLane, replay, manifestFile }, { gh, git, readFile: deps.readFile, refs, state }));
+  return withRefs(deps, repoDir, (git, refs, state) => gather({ repo, prNumber, replay, manifestFile }, { gh, git, readFile: deps.readFile, refs, state }));
 }
 
 // Runs `fn` with the private ref names and deletes the refs it fetched afterwards.
@@ -44,82 +38,12 @@ async function withRefs(deps, repoDir, fn) {
   const git = makeGit(deps.run, repoDir);
   const ns = `refs/agent-pipeline-kit/${deps.pid ?? process.pid}`;
   const refs = { trust: `${ns}/trust`, base: `${ns}/base`, head: `${ns}/head` };
-  // `extra` holds the further private refs a collector fetched into, under `ns`.
-  const state = { fetching: false, ns, extra: [] };
+  const state = { fetching: false };
   try {
     return await fn(git, refs, state);
   } finally {
-    if (state.fetching) for (const ref of [...Object.values(refs), ...state.extra]) await git.deleteRef(ref);
+    if (state.fetching) for (const ref of Object.values(refs)) await git.deleteRef(ref);
   }
-}
-
-// The batch test branches built on a base tip: name, number and tip commit.
-async function batchRefs(gh, repo, baseSha) {
-  const found = [];
-  for (const ref of await gh.paginate(`/repos/${repo}/git/matching-refs/heads/${BATCH_BRANCH_PREFIX}${baseSha}-`)) {
-    need(typeof ref?.ref === 'string' && SHA.test(ref.object?.sha ?? ''), 'the API returned an invalid ref');
-    const match = BATCH_BRANCH.exec(ref.ref.replace(/^refs\/heads\//, ''));
-    if (match !== null && match[1] === baseSha) found.push({ branch: match[0], n: Number(match[2]), commit: ref.object.sha });
-  }
-  return found;
-}
-
-// Reads a batch test commit that is in the object store and checks it against
-// what git computes: a first-parent chain of merges from the base its message
-// names, each holding exactly the clean merge of one head. A commit that was
-// built or edited any other way is not valid.
-async function readBatch(git, commit, expectedBase) {
-  const invalid = (why) => ({ commit, valid: false, why });
-  const named = (await git.message(commit)).split('\n').map((line) => BATCH_BASE_LINE.exec(line.replace(/\r$/, ''))).filter(Boolean);
-  if (named.length !== 1) return invalid('no-base-line');
-  const baseSha = named[0][1];
-  if (expectedBase !== null && baseSha !== expectedBase) return invalid('base-differs-from-branch');
-  const steps = [];
-  for (let at = commit; at !== baseSha;) {
-    if (steps.length === BATCH_MAX_STEPS) return invalid('too-many-steps');
-    const parents = await git.parents(at);
-    if (parents.length !== 2) return invalid('not-a-merge-chain');
-    steps.unshift({ commit: at, before: parents[0], head: parents[1] });
-    at = parents[0];
-  }
-  if (steps.length === 0) return invalid('no-step');
-  const heads = steps.map((step) => step.head);
-  if (new Set(heads).size !== heads.length) return invalid('repeated-head');
-  const trees = [];
-  for (const step of steps) {
-    const merged = await git.mergeTree(step.before, step.head);
-    const tree = await git.tree(step.commit);
-    if (!merged.clean || merged.tree !== tree) return invalid('tree-differs');
-    trees.push(tree);
-  }
-  return { commit, valid: true, baseSha, baseTree: await git.tree(baseSha), heads, trees, steps };
-}
-
-// The batch facts of a queue pull request: the batches built on the base tip
-// and the batch a commit message names (live: the base tip's; replay: the merge commit's).
-// A batch that holds the pull request's head also says what that head's step changed.
-async function gatherBatch({ repo, replay, baseSha, headSha, manifestText, mergeCommit, mergeMessage }, { gh, git, state }) {
-  const baseTree = await git.tree(baseSha);
-  const trailer = trailerOf(replay ? mergeMessage : await git.message(baseSha));
-  const mergedTree = replay ? await git.tree(mergeCommit) : null;
-  const found = replay ? [] : (await batchRefs(gh, repo, baseSha)).map((ref) => ({ commit: ref.commit, base: baseSha }));
-  if (trailer.state === 'one' && !found.some((f) => f.commit === trailer.sha)) found.push({ commit: trailer.sha, base: null });
-  const batches = [];
-  for (const f of found) {
-    const ref = `${state.ns}/batch-${batches.length}`;
-    state.extra.push(ref);
-    // A commit that cannot be fetched is a failed query, never a missing batch: the
-    // evaluation fails, so that a lost connection cannot lift what the batch would stop.
-    await git.fetch([`+${f.commit}:${ref}`]);
-    const { steps, ...batch } = await readBatch(git, f.commit, f.base);
-    if (batch.valid) {
-      batch.checkRuns = await gh.paginate(`/repos/${repo}/commits/${f.commit}/check-runs?filter=all`, 'check_runs');
-      const step = steps.find((s) => s.head === headSha);
-      if (step) batch.change = await readChanges(git, step.before, step.commit, manifestText);
-    }
-    batches.push(batch);
-  }
-  return { baseTree, trailer, mergedTree, batches };
 }
 
 const mapItems = (items, fn) => items.map(fn);
@@ -191,7 +115,7 @@ async function readChanges(git, mergeBase, headSha, manifestText) {
   return { files, contents };
 }
 
-async function gather({ repo, prNumber, callerLane, titleLane, replay, manifestFile }, { gh, git, readFile, refs, state }) {
+async function gather({ repo, prNumber, replay, manifestFile }, { gh, git, readFile, refs, state }) {
   const limits = [];
 
   // 1. Repository and pull request.
@@ -260,11 +184,6 @@ async function gather({ repo, prNumber, callerLane, titleLane, replay, manifestF
   }
   const queue = QUEUE_BRANCH.exec(headRef);
   if (queue) input.queueItemText = await git.textAt(baseSha, `${QUEUE_DIR}/${queue[1]}.md`);
-  // Batch tests are read only for a queue pull request of a lane that sets max_batch.
-  const queueSpec = parsedManifest.ok ? Object.values(parsedManifest.manifest.lanes).find((lane) => lane.kind === 'queue') : undefined;
-  if (queue && typeof queueSpec?.max_batch === 'number') {
-    input.batch = await gatherBatch({ repo, replay, baseSha, headSha, manifestText, mergeCommit, mergeMessage }, { gh, git, state });
-  }
 
   // 8. REST lists, every page.
   const checkRuns = await gh.paginate(`/repos/${repo}/commits/${headSha}/check-runs?filter=all`, 'check_runs');
@@ -315,8 +234,6 @@ async function gather({ repo, prNumber, callerLane, titleLane, replay, manifestF
     schema: 1,
     repo,
     manifestText,
-    callerLane,
-    titleLane,
     asOf,
     pr: {
       number: prNumber,
@@ -343,36 +260,6 @@ async function gather({ repo, prNumber, callerLane, titleLane, replay, manifestF
     mergeCommit,
     limits,
   };
-}
-
-/**
- * The input of `evaluatePaths`: the diff between a base branch and a head commit
- * that may exist only in the clone.
- * @param {{repo: string, repoDir: string, base: string, head: string, lane?: string|null, item?: string|null, manifestFile?: string|null}} options
- * @param {{run: Function, readFile: (path: string) => Promise<string>, pid?: number}} deps
- * @returns {Promise<{manifestText: string|null, base: {ref: string, sha: string}, mergeBase: string, lane: string|null, item: string|null, files: object[], contents: object}>}
- *          throws on any failed or unexpected API or git result
- */
-export async function collectPaths(options, deps) {
-  const { repo, repoDir, base, head, lane = null, item = null, manifestFile = null } = options;
-  need(typeof repo === 'string' && REPO.test(repo) && !repo.split('/').some((part) => part === '.' || part === '..'), 'invalid repository name');
-  need(typeof repoDir === 'string' && repoDir !== '' && !repoDir.includes('\0'), 'invalid repository directory');
-  need(isRefName(base), 'invalid base branch name');
-  need(typeof head === 'string' && SHA.test(head), 'invalid head SHA');
-  need(lane === null || (typeof lane === 'string' && LANE_NAME.test(lane)), 'invalid lane name');
-  const gh = makeGithub(deps.run);
-  return withRefs(deps, repoDir, async (git, refs, state) => {
-    const defaultBranch = (await gh.get(`/repos/${repo}`))?.default_branch;
-    need(isRefName(defaultBranch), `invalid ref name for the default branch: ${JSON.stringify(defaultBranch)}`);
-    state.fetching = true;
-    await git.fetch([`+refs/heads/${defaultBranch}:${refs.trust}`, `+refs/heads/${base}:${refs.base}`]);
-    need(await git.resolve(head) === head, 'the head commit is not in the clone');
-    const baseSha = await git.resolve(refs.base);
-    const manifestText = manifestFile !== null ? await deps.readFile(manifestFile) : await git.textAt(refs.trust, MANIFEST_PATH);
-    const mergeBase = await git.mergeBase(baseSha, head);
-    const { files, contents } = await readChanges(git, mergeBase, head, manifestText);
-    return { manifestText, base: { ref: base, sha: baseSha }, mergeBase, lane, item, files, contents };
-  });
 }
 
 // A pull request of a list, with the fields `tend` and `pick` read.
@@ -421,54 +308,6 @@ export async function collectTend(options, deps) {
     const manifestText = await trustedManifest(repo, gh, git, refs, state);
     const pulls = mapItems(await gh.paginate(`/repos/${repo}/pulls?state=open`), listedPull);
     return { manifestText, pulls };
-  });
-}
-
-/**
- * Builds a batch test commit and pushes it as a new branch: the base tip merged
- * with each pull request head in order, one merge commit per head, computed in
- * the object store. A head that conflicts with the base and the heads before it
- * is left out. Writes nothing unless at least one head merges cleanly, the base
- * tip is still `baseSha` and every head is still the one named.
- * @param {{repo: string, repoDir: string, base: string, baseSha: string, pulls: {pr: number, headSha: string}[]}} options
- * @param {{run: Function, pid?: number}} deps
- * @returns {Promise<{created: true, branch: string, commit: string, base: string, baseSha: string, pulls: {pr: number, headSha: string}[], conflicts: number[]} |
- *           {created: false, reason: 'base-moved'|'head-moved'|'no-clean-merge', detail?: string, conflicts?: number[]}>}
- *          throws on any failed or unexpected API or git result, a rejected push included
- */
-export async function buildBatch(options, deps) {
-  checkOptions(options);
-  const { repo, repoDir, base, baseSha, pulls } = options;
-  need(isRefName(base), 'invalid base branch name');
-  need(typeof baseSha === 'string' && SHA.test(baseSha), 'invalid base SHA');
-  need(Array.isArray(pulls) && pulls.length > 0 && pulls.every((p) => Number.isSafeInteger(p?.pr) && p.pr > 0 && SHA.test(p.headSha ?? '')), 'invalid pull requests');
-  const gh = makeGithub(deps.run);
-  return withRefs(deps, repoDir, async (git, refs, state) => {
-    state.fetching = true;
-    const headRefs = pulls.map((p, i) => `${state.ns}/pull-${i}`);
-    state.extra.push(...headRefs);
-    await git.fetch([`+refs/heads/${base}:${refs.base}`, ...pulls.map((p, i) => `+refs/pull/${p.pr}/head:${headRefs[i]}`)]);
-    if (await git.resolve(refs.base) !== baseSha) return { created: false, reason: 'base-moved' };
-    for (let i = 0; i < pulls.length; i += 1) {
-      if (await git.resolve(headRefs[i]) !== pulls[i].headSha) return { created: false, reason: 'head-moved', detail: `#${pulls[i].pr}` };
-    }
-    let tip = baseSha;
-    const included = [];
-    const conflicts = [];
-    for (const p of pulls) {
-      const merged = await git.mergeTree(tip, p.headSha);
-      if (!merged.clean) {
-        conflicts.push(p.pr);
-        continue;
-      }
-      tip = await git.commitTree(merged.tree, [tip, p.headSha], `Batch test: merge #${p.pr}\n\nBatch-Base: ${baseSha}`);
-      included.push({ pr: p.pr, headSha: p.headSha });
-    }
-    if (included.length === 0) return { created: false, reason: 'no-clean-merge', conflicts };
-    const taken = (await batchRefs(gh, repo, baseSha)).map((ref) => ref.n);
-    const branch = batchBranch(baseSha, Math.max(0, ...taken) + 1);
-    await git.push(tip, branch);
-    return { created: true, branch, commit: tip, base, baseSha, pulls: included, conflicts };
   });
 }
 

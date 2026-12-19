@@ -9,7 +9,7 @@ const NOW = Date.parse('2026-12-09T12:00:00Z');
 const TIP = '5'.repeat(40);
 const manifestWith = (lane) => JSON.stringify({
   schema: 1, kit: 'a'.repeat(40), checks: ['check'], codex_clean: 'no_blocking', hold_paths: [],
-  lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'auto', strong_review: [] }, max_changed_lines: null, marker: 'Auto-Merged-By: test-runner', ...lane } },
+  lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'hold', auto: ['**'] }, marker: 'Auto-Merged-By: test-runner', ...lane } },
 });
 const claim = (id, age) => ({ branches: [{ name: `claude/item-${id}`, sha: TIP }], dates: { [TIP]: new Date(NOW - age).toISOString() }, now: NOW });
 

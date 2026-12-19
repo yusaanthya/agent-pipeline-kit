@@ -126,15 +126,15 @@ test('parseItem: headings in another order and ### headings in the body are vali
 const laneManifest = (lanes) => JSON.stringify({
   schema: 1, kit: 'a'.repeat(40), checks: ['check'], codex_clean: 'no_blocking', hold_paths: [], lanes,
 });
-const queue = { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'auto', strong_review: [] }, max_changed_lines: null, marker: 'Auto-Merged-By: r' };
+const queue = { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'hold', auto: ['**'] }, marker: 'Auto-Merged-By: r' };
 
 test('queueLane: the queue lane of a valid manifest', () => {
   assert.deepEqual(queueLane(laneManifest({ runner: queue })), { ok: true, name: 'runner', lane: queue });
 });
 
-test('queueLane: a missing or invalid manifest, or one without a queue lane, is an error', () => {
+test('queueLane: a missing or invalid manifest, or one whose lane is not a queue lane, is an error', () => {
   assert.deepEqual(queueLane(null), { ok: false, error: 'manifest-missing', detail: 'the manifest file does not exist' });
   assert.equal(queueLane('{').error, 'manifest-json');
   assert.equal(queueLane('{}').error, 'manifest-invalid');
-  assert.deepEqual(queueLane(laneManifest({ nightly: { ...queue, kind: 'caller' } })), { ok: false, error: 'no-queue-lane', detail: 'the manifest has no queue lane' });
+  assert.equal(queueLane(laneManifest({ nightly: { ...queue, kind: 'caller' } })).error, 'manifest-invalid');
 });

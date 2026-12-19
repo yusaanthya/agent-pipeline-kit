@@ -15,7 +15,7 @@ const itemText = (id, { status = 'ready', created = '2026-11-16T22:10:00+08:00',
 
 const manifest = (lane = {}) => JSON.stringify({
   schema: 1, kit: 'a'.repeat(40), checks: ['check'], codex_clean: 'no_blocking', hold_paths: [],
-  lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'auto', strong_review: [] }, max_changed_lines: null, marker: 'Auto-Merged-By: r', ...lane } },
+  lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'hold', auto: ['**'] }, marker: 'Auto-Merged-By: r', ...lane } },
 });
 
 // A pull request of this repository from the item's claim branch, closed unless `extra` says otherwise.
@@ -240,12 +240,12 @@ test('pick: the merge commit of a dependency is not on the base / cannot be eval
   assert.equal(result.error, 'merge-commit-not-on-base');
 });
 
-test('pick: a manifest that is missing, invalid or has no queue lane / error', () => {
+test('pick: a manifest that is missing, invalid or whose lane is not a queue lane / error', () => {
   assert.equal(pick(input({ manifestText: null })).error, 'manifest-missing');
   assert.equal(pick(input({ manifestText: '{' })).error, 'manifest-json');
   const caller = JSON.parse(manifest());
   caller.lanes.runner.kind = 'caller';
-  assert.equal(pick(input({ manifestText: JSON.stringify(caller) })).error, 'no-queue-lane');
+  assert.equal(pick(input({ manifestText: JSON.stringify(caller) })).error, 'manifest-invalid');
 });
 
 test('claimsWithoutPull: claim branches of this repository with no pull request from them in this repository', () => {

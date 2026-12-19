@@ -6,9 +6,7 @@
   "hold_paths": ["docs/private/**"],
   "content_rules": {
     "hold_on_add_delete": ["docs/specs/**"],
-    "hold_on_line_change": [{ "glob": "docs/specs/**", "pattern": "^Status:" }],
-    "keys_only": [{ "glob": "tools/*/config.json", "keys": ["version"] }],
-    "front_matter_only": [{ "glob": "docs/guides/**/*.md", "keys": ["description"] }]
+    "hold_on_line_change": [{ "glob": "docs/specs/**", "pattern": "^Status:" }]
   },
   "lanes": {
     "runner": {
@@ -17,10 +15,8 @@
       "auto_merge": true,
       "tier": {
         "default": "hold",
-        "auto": ["src/**", "docs/**"],
-        "strong_review": []
+        "auto": ["src/**", "docs/**"]
       },
-      "max_changed_lines": null,
       "freeze_while_open": { "head": "preview", "base": "main" },
       "marker": "Auto-Merged-By: example-runner"
     }

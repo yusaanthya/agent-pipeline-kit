@@ -31,14 +31,14 @@ const put = (path, text) => {
 };
 
 // The default branch `trunk` holds the manifest the gate must trust. It holds
-// `src/**` for the owner; the manifest on `main`, the lane base, does not.
+// `src/**` for the owner; the manifest on `gbase`, the lane base, does not.
 const manifest = (holdPaths) => JSON.stringify({
   schema: 1, kit: 'a'.repeat(40), checks: ['test'], codex_clean: 'no_blocking', hold_paths: holdPaths,
   lanes: {
-    nightly: {
-      kind: 'caller', base: 'main', auto_merge: true,
-      tier: { default: 'hold', auto: ['src/**', 'docs/**'], strong_review: [] },
-      max_changed_lines: null, marker: 'Auto-Merged-By: nightly',
+    runner: {
+      kind: 'queue', base: 'gbase', auto_merge: true,
+      tier: { default: 'hold', auto: ['src/**', 'docs/**'] },
+      marker: 'Auto-Merged-By: runner',
     },
   },
 });
@@ -66,6 +66,12 @@ before(() => {
   put('.agent-line/manifest.json', manifest(['src/**']));
   sh('commit', '-q', '-am', 'trunk manifest');
   sh('push', '-q', 'origin', 'trunk');
+  // The lane base: `main` with the queue item of the pull request head `claude/item-x`.
+  sh('checkout', '-q', '-b', 'gbase', 'main');
+  put('.agent-line/queue/x.md', '---\nmerge: runner\n---\n');
+  sh('add', '-A');
+  sh('commit', '-q', '-m', 'queue item');
+  sh('push', '-q', 'origin', 'gbase');
 });
 
 after(() => {
@@ -74,20 +80,20 @@ after(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-// Pushes a pull request head built from `main` and returns the gate's answer.
+// Pushes a pull request head built from `gbase` and returns the gate's answer.
 async function evaluatePullRequest(change) {
-  sh('checkout', '-q', 'main');
-  sh('checkout', '-q', '-B', 'feature/x');
+  sh('checkout', '-q', 'gbase');
+  sh('checkout', '-q', '-B', 'claude/item-x');
   change();
   sh('add', '-A');
   sh('commit', '-q', '-m', 'change');
   const head = sh('rev-parse', 'HEAD');
-  sh('push', '-q', '-f', 'origin', 'feature/x:refs/pull/7/head');
+  sh('push', '-q', '-f', 'origin', 'claude/item-x:refs/pull/7/head');
   const rest = {
     '/repos/owner/repo': { default_branch: 'trunk' },
     '/repos/owner/repo/pulls/7': {
       number: 7, state: 'open', merged: false, draft: false, title: 'feat: x', mergeable: true,
-      head: { sha: head, ref: 'feature/x', repo: { full_name: 'owner/repo' } }, base: { ref: 'main' },
+      head: { sha: head, ref: 'claude/item-x', repo: { full_name: 'owner/repo' } }, base: { ref: 'gbase' },
     },
     [`/repos/owner/repo/commits/${head}/check-runs?filter=all`]: { check_runs: [checkRun({ name: 'test' })] },
     '/repos/owner/repo/issues/7/comments': [codexSummary({ commit_sha: head })],
@@ -103,7 +109,7 @@ async function evaluatePullRequest(change) {
     return { stdout: Buffer.from(JSON.stringify(rest[path])), stderr: Buffer.alloc(0), code: 0 };
   };
   const out = [];
-  const argv = ['evaluate', '--repo', 'owner/repo', '--pr', '7', '--repo-dir', work, '--lane', 'nightly'];
+  const argv = ['evaluate', '--repo', 'owner/repo', '--pr', '7', '--repo-dir', work];
   const code = await main(argv, { run, out: (line) => out.push(line), err: () => {} });
   const result = JSON.parse(out[0]);
   return { code, result, codes: result.reasons.map((r) => r.code), head };
@@ -116,7 +122,7 @@ test('real git: a change in an allowed path / the default branch agrees / merge'
   assert.equal(result.merge.expectedHeadSha, head);
 });
 
-test('real git: default branch trunk differs from lane base main / the manifest on trunk holds src / hold:owner from trunk, not main', async () => {
+test('real git: default branch trunk differs from lane base gbase / the manifest on trunk holds src / hold:owner from trunk, not gbase', async () => {
   const { code, result, codes } = await evaluatePullRequest(() => put('src/a.js', 'export const a = 2;\n'));
   assert.equal(result.verdict, 'hold:owner');
   assert.equal(code, 1);
@@ -128,49 +134,6 @@ test('real git: CI workflow renamed out of .github / the old path is deleted / h
   assert.equal(result.verdict, 'hold:owner');
   assert.equal(code, 1);
   assert.ok(result.reasons.some((r) => r.code === 'floor' && r.detail === '.github/workflows/ci.yml'), JSON.stringify(result.reasons));
-});
-
-// A commit that exists only in the clone, on a local branch that is never pushed.
-async function checkUnpushedCommit(change, base) {
-  sh('checkout', '-q', 'main');
-  sh('checkout', '-q', '-B', 'local/x');
-  change();
-  sh('add', '-A');
-  sh('commit', '-q', '-m', 'unpushed');
-  const head = sh('rev-parse', 'HEAD');
-  const run = async (cmd, args, options) => {
-    if (cmd === 'git') return realRun(cmd, args, options);
-    assert.equal(args[args.length - 1], '/repos/owner/repo');
-    return { stdout: Buffer.from(JSON.stringify({ default_branch: 'trunk' })), stderr: Buffer.alloc(0), code: 0 };
-  };
-  const out = [];
-  const argv = ['check-paths', '--repo', 'owner/repo', '--repo-dir', work, '--base', base, '--head', head, '--lane', 'nightly'];
-  const code = await main(argv, { run, out: (line) => out.push(line), err: () => {} });
-  const result = JSON.parse(out[0]);
-  return { code, result, codes: result.reasons.map((r) => r.code), head };
-}
-
-test('real git: unpushed commit checked against a base ahead of its merge base / an allowed path, then a path the default branch holds / clear, then hold:owner from trunk', async () => {
-  // `stable` is one commit ahead of `main`, where the head forks, and is neither `main` nor the default branch.
-  sh('checkout', '-q', 'main');
-  sh('checkout', '-q', '-B', 'stable');
-  put('docs/stable.md', 's\n');
-  sh('add', '-A');
-  sh('commit', '-q', '-m', 'stable');
-  sh('push', '-q', '-f', 'origin', 'stable');
-  const stableTip = sh('rev-parse', 'stable');
-  const forkPoint = sh('rev-parse', 'main');
-  const allowed = await checkUnpushedCommit(() => put('docs/a.md', 'c\n'), 'stable');
-  assert.equal(allowed.result.result, 'clear');
-  assert.equal(allowed.code, 0);
-  assert.equal(allowed.result.head, allowed.head);
-  assert.deepEqual(allowed.result.base, { ref: 'stable', sha: stableTip });
-  assert.equal(allowed.result.mergeBase, forkPoint);
-  const held = await checkUnpushedCommit(() => put('src/a.js', 'export const a = 3;\n'), 'stable');
-  assert.equal(held.result.result, 'hold:owner');
-  assert.equal(held.code, 1);
-  assert.deepEqual(held.codes, ['hold-path']);
-  assert.equal(sh('for-each-ref', 'refs/agent-pipeline-kit'), '');
 });
 
 // Fix rounds counted by real git. The pull request head holds a fix commit with a
@@ -213,8 +176,7 @@ function capFile(cap) {
   const parsed = JSON.parse(manifest([]));
   parsed.lanes = {
     runner: {
-      kind: 'queue', base: 'fixbase', auto_merge: true, tier: { default: 'auto', strong_review: [] },
-      max_changed_lines: null, marker: 'Auto-Merged-By: runner', max_fix_rounds: cap,
+      kind: 'queue', base: 'fixbase', auto_merge: true, tier: { default: 'hold', auto: ['**'] }, marker: 'Auto-Merged-By: runner', max_fix_rounds: cap,
     },
   };
   const file = join(root, `cap-${cap}.json`);
@@ -281,8 +243,7 @@ test('real git: a queue whose dependency was reverted on the base / pick, then t
   const queueManifest = JSON.parse(manifest([]));
   queueManifest.lanes = {
     runner: {
-      kind: 'queue', base: 'qbase', auto_merge: true, tier: { default: 'auto', strong_review: [] },
-      max_changed_lines: null, marker: 'Auto-Merged-By: runner',
+      kind: 'queue', base: 'qbase', auto_merge: true, tier: { default: 'hold', auto: ['**'] }, marker: 'Auto-Merged-By: runner',
     },
   };
   sh('checkout', '-q', 'main');
@@ -344,8 +305,7 @@ test('real git: a shallow clone whose dependency merged before the shallow bound
   const queueManifest = JSON.parse(manifest([]));
   queueManifest.lanes = {
     runner: {
-      kind: 'queue', base: 'sbase', auto_merge: true, tier: { default: 'auto', strong_review: [] },
-      max_changed_lines: null, marker: 'Auto-Merged-By: runner',
+      kind: 'queue', base: 'sbase', auto_merge: true, tier: { default: 'hold', auto: ['**'] }, marker: 'Auto-Merged-By: runner',
     },
   };
   sh('checkout', '-q', 'main');
