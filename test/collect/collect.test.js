@@ -15,7 +15,6 @@ test('live: builds a GateInput that the core evaluates to merge', async () => {
   assert.equal(input.schema, 1);
   assert.equal(input.repo, 'owner/repo');
   assert.equal(input.asOf, null);
-  assert.equal(input.callerLane, null);
   assert.deepEqual(input.pr, {
     number: 7, state: 'open', merged: false, draft: false, title: 'feat: add x',
     headRepo: 'owner/repo', headRef: 'claude/item-sim-1', headSha: SHAS.HEAD, baseRef: 'main', mergeable: true,
@@ -181,7 +180,7 @@ test('collect 8b: a bad head SHA from the API throws before any git call', async
 
 test('collect 8c: bad options throw before any call', async () => {
   const world = makeWorld();
-  for (const bad of [{ repo: 'owner' }, { repo: 'a/b/c' }, { repo: '../x' }, { repo: 'a/..' }, { prNumber: 0 }, { prNumber: 1.5 }, { prNumber: '7' }, { repoDir: '' }, { callerLane: 'Bad Lane' }]) {
+  for (const bad of [{ repo: 'owner' }, { repo: 'a/b/c' }, { repo: '../x' }, { repo: 'a/..' }, { prNumber: 0 }, { prNumber: 1.5 }, { prNumber: '7' }, { repoDir: '' }]) {
     await assert.rejects(collect(opts(bad), deps(world)), undefined, JSON.stringify(bad));
   }
   assert.equal(world.calls.length, 0);
@@ -245,11 +244,6 @@ test('collect 8j: an absent queue item is null', async () => {
 test('collect 8k: a pull request whose head repository was deleted has an empty head repository', async () => {
   const world = makeWorld({ pr: { head: { sha: SHAS.HEAD, ref: 'x', repo: null } } });
   assert.equal((await collect(opts(), deps(world))).pr.headRepo, '');
-});
-
-test('collect 8l: the caller lane is passed through', async () => {
-  const world = makeWorld();
-  assert.equal((await collect(opts({ callerLane: 'nightly' }), deps(world))).callerLane, 'nightly');
 });
 
 test('collect 8m: halt issues and open pull requests are mapped', async () => {
@@ -381,7 +375,7 @@ const OTHER = '5'.repeat(40);
 const rawEntry = (meta, path) => `${meta}\0${path}\0`;
 const manifestWithRules = (rules) => JSON.stringify({
   schema: 1, kit: 'a'.repeat(40), checks: ['check'], codex_clean: 'no_blocking', hold_paths: [],
-  lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'auto', strong_review: [] }, max_changed_lines: null, marker: 'Auto-Merged-By: test-runner' } },
+  lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'hold', auto: ['**'] }, marker: 'Auto-Merged-By: test-runner' } },
   content_rules: rules,
 });
 const rulesBlobs = (rules) => {
@@ -555,43 +549,6 @@ test('collect content: an invalid manifest collects no contents', async () => {
   assert.equal(evaluate(input).verdict, 'blocked:manifest');
 });
 
-const sectionRules = { sections_only: [{ glob: 'docs/**', sections: ['## Ready'] }] };
-const sectionBlobs = {
-  [OLD_M]: 'Intro\n## Ready\nr1\n## Decisions\nd1\n', [NEW_M]: 'Intro\n## Ready\nr2\n## Decisions\nd2\n',
-  [OLD_D]: '## Ready\nr1\n', [NEW_A]: '## Ready\nr1\n', [OTHER]: 'code\n',
-};
-
-test('collect content C2: a sections_only target of status M, A and D gets the merge-base and head blobs', async () => {
-  const world = makeWorld({ ...docsDiff, blobs: { ...rulesBlobs(sectionRules), ...sectionBlobs } });
-  const input = await collect(opts(), deps(world));
-  assert.deepEqual(Object.keys(input.contents), ['docs/m.md', 'docs/a.md', 'docs/d.md']);
-  const { 'docs/m.md': m, 'docs/a.md': a, 'docs/d.md': d } = input.contents;
-  assert.deepEqual([m.base.state, text(m.base)], ['present', sectionBlobs[OLD_M]]);
-  assert.deepEqual([m.head.state, text(m.head)], ['present', sectionBlobs[NEW_M]]);
-  assert.deepEqual(a.base, { state: 'absent' });
-  assert.deepEqual(d.head, { state: 'absent' });
-  const reads = contentReads(world).map((a2) => a2.join(' '));
-  for (const sha of [OLD_M, NEW_M, OLD_D, NEW_A]) {
-    assert.ok(reads.indexOf(`-s ${sha}`) !== -1 && reads.lastIndexOf(`blob ${sha}`) > reads.indexOf(`-s ${sha}`), sha);
-  }
-  assert.ok(!reads.includes(`-s ${OTHER}`));
-  // The core evaluates the collected input: the unlisted body changed, a file was added, a file was deleted.
-  assert.deepEqual(evaluate(input).reasons.filter((r) => r.code === 'rule-sections').map((r) => r.detail), [
-    'docs/m.md: section-changed', 'docs/a.md: added', 'docs/d.md: deleted',
-  ]);
-});
-
-test('collect content C2: a sections_only change inside a listed body collects the blobs and gives no hold', async () => {
-  const world = makeWorld({
-    blobs: { ...rulesBlobs(sectionRules), [OLD_M]: '## Ready\nr1\n', [NEW_M]: '## Ready\nr2\n' },
-    diffRaw: rawEntry(`:100644 100644 ${OLD_M} ${NEW_M} M`, 'docs/m.md'),
-    numstat: '1\t1\tdocs/m.md\0',
-  });
-  const input = await collect(opts(), deps(world));
-  assert.deepEqual(Object.keys(input.contents), ['docs/m.md']);
-  assert.ok(!evaluate(input).reasons.some((r) => r.code === 'rule-sections' || r.code === 'content-missing'));
-});
-
 // `tend` and `pick` read the manifest of the default branch, pull request lists and, for `pick`, the queue at the base tip.
 const queueOpts = { repo: 'owner/repo', repoDir: '/work/clone' };
 const listed = (number, ref, extra = {}) => ({
@@ -682,10 +639,10 @@ test('collectPick: leaves no ref behind, also after a failed query', async () =>
   }
 });
 
-test('collectPick: a manifest without a queue lane / only the manifest is read', async () => {
+test('collectPick: a manifest whose lane is not a queue lane / only the manifest is read', async () => {
   const caller = JSON.stringify({
     schema: 1, kit: 'a'.repeat(40), checks: ['check'], codex_clean: 'no_blocking', hold_paths: [],
-    lanes: { nightly: { kind: 'caller', base: 'main', auto_merge: true, tier: { default: 'auto', strong_review: [] }, max_changed_lines: null, marker: 'Auto-Merged-By: n' } },
+    lanes: { nightly: { kind: 'caller', base: 'main', auto_merge: true, tier: { default: 'hold', auto: ['**'] }, marker: 'Auto-Merged-By: n' } },
   });
   const world = pickWorld({ blobs: { [`${'refs/agent-pipeline-kit/4242'}/trust:.agent-line/manifest.json`]: caller } });
   assert.deepEqual(await collectPick(queueOpts, deps(world)), { manifestText: caller });

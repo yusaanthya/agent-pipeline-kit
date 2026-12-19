@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// agent-pipeline-gate: evaluate | replay | backtest | check-paths | hook | merge | tend | pick | audit.
+// agent-pipeline-gate: evaluate | replay | backtest | merge | tend | pick | audit.
 import { readFile as fsReadFile, realpath } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collect as realCollect, collectAudit, collectPaths, collectPick, collectTend } from './collect/collect.js';
+import { collect as realCollect, collectAudit, collectPick, collectTend } from './collect/collect.js';
 import { makeGithub } from './collect/github.js';
 import { isRefName } from './collect/git.js';
 import { run as realRun } from './collect/proc.js';
@@ -11,14 +11,12 @@ import { auditBase } from './core/audit.js';
 import { parseManifest } from './core/manifest.js';
 import { pick } from './core/pick.js';
 import { tendPulls, tendStep } from './core/tend.js';
-import { evaluate, evaluatePaths } from './core/verdict.js';
+import { evaluate } from './core/verdict.js';
 
 const USAGE = [
-  'usage: agent-pipeline-gate evaluate --repo OWNER/NAME --pr N --repo-dir DIR [--lane NAME] [--manifest FILE]',
+  'usage: agent-pipeline-gate evaluate --repo OWNER/NAME --pr N --repo-dir DIR [--manifest FILE]',
   '       agent-pipeline-gate replay   --repo OWNER/NAME --pr N --repo-dir DIR [--manifest FILE]',
   '       agent-pipeline-gate backtest --repo OWNER/NAME --repo-dir DIR --since ISO --until ISO [--base BRANCH] [--manifest FILE]',
-  '       agent-pipeline-gate check-paths --repo OWNER/NAME --repo-dir DIR --base BRANCH --head SHA [--lane NAME] [--item ID] [--manifest FILE]',
-  '       agent-pipeline-gate hook --repo-dir DIR   (PreToolUse tool-call JSON on stdin)',
   '       agent-pipeline-gate merge --repo OWNER/NAME --pr N --repo-dir DIR',
   '       agent-pipeline-gate tend --repo OWNER/NAME --repo-dir DIR',
   '       agent-pipeline-gate pick --repo OWNER/NAME --repo-dir DIR',
@@ -26,11 +24,9 @@ const USAGE = [
 ];
 
 export const COMMANDS = {
-  evaluate: { required: ['repo', 'pr', 'repo-dir'], optional: ['lane', 'manifest'] },
+  evaluate: { required: ['repo', 'pr', 'repo-dir'], optional: ['manifest'] },
   replay: { required: ['repo', 'pr', 'repo-dir'], optional: ['manifest'] },
   backtest: { required: ['repo', 'repo-dir', 'since', 'until'], optional: ['base', 'manifest'] },
-  'check-paths': { required: ['repo', 'repo-dir', 'base', 'head'], optional: ['lane', 'item', 'manifest'] },
-  hook: { required: ['repo-dir'], optional: [] },
   merge: { required: ['repo', 'pr', 'repo-dir'], optional: [] },
   tend: { required: ['repo', 'repo-dir'], optional: [] },
   pick: { required: ['repo', 'repo-dir'], optional: [] },
@@ -65,14 +61,8 @@ function parseArgs(argv) {
   if (Object.hasOwn(opts, 'pr') && !(/^[1-9]\d*$/.test(opts.pr) && Number.isSafeInteger(Number(opts.pr)))) {
     throw new UsageError('--pr must be a positive integer');
   }
-  if (Object.hasOwn(opts, 'lane') && !/^[a-z][a-z0-9-]*$/.test(opts.lane)) throw new UsageError('--lane is not a valid lane name');
   if (Object.hasOwn(opts, 'base') && !isRefName(opts.base)) throw new UsageError('--base is not a valid branch name');
-  if (Object.hasOwn(opts, 'head') && !/^[0-9a-f]{40}$/.test(opts.head)) throw new UsageError('--head must be a full 40-character commit SHA');
   if (Object.hasOwn(opts, 'from') && !/^[0-9a-f]{40}$/.test(opts.from)) throw new UsageError('--from must be a full 40-character commit SHA');
-  if (Object.hasOwn(opts, 'item')) {
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(opts.item)) throw new UsageError('--item is not a valid queue item id');
-    if (!Object.hasOwn(opts, 'lane')) throw new UsageError('--item requires --lane');
-  }
   for (const name of ['since', 'until']) {
     if (Object.hasOwn(opts, name) && !(DATE.test(opts[name]) && !Number.isNaN(Date.parse(opts[name])))) {
       throw new UsageError(`--${name} must be an ISO 8601 date or timestamp`);
@@ -125,7 +115,6 @@ async function runOne(command, opts, io, kit) {
     repo: opts.repo,
     prNumber: Number(opts.pr),
     repoDir: opts['repo-dir'],
-    callerLane: opts.lane ?? null,
     replay: command === 'replay',
     manifestFile: opts.manifest ?? null,
   }, io);
@@ -137,48 +126,6 @@ async function runOne(command, opts, io, kit) {
   }
   io.out(JSON.stringify(out));
   return result.verdict === 'merge' ? 0 : 1;
-}
-
-// The change-set conditions for a base branch and a head commit, with no pull request.
-async function runCheckPaths(opts, io, kit) {
-  const head = opts.head;
-  let result;
-  let input;
-  try {
-    input = await collectPaths({
-      repo: opts.repo,
-      repoDir: opts['repo-dir'],
-      base: opts.base,
-      head,
-      lane: opts.lane ?? null,
-      item: opts.item ?? null,
-      manifestFile: opts.manifest ?? null,
-    }, { run: io.run, readFile: io.readFile });
-    result = evaluatePaths(input);
-  } catch (error) {
-    input = null;
-    result = {
-      result: 'blocked:input',
-      lane: null,
-      reasons: [{ verdict: 'blocked:input', code: 'collect-failed', detail: String(error?.message ?? error) }],
-    };
-  }
-  if (result.usage !== undefined) {
-    io.err(result.usage);
-    for (const line of USAGE) io.err(line);
-    return 2;
-  }
-  io.out(JSON.stringify({
-    repo: opts.repo,
-    kit,
-    base: input?.base ?? null,
-    mergeBase: input?.mergeBase ?? null,
-    head,
-    lane: result.lane,
-    result: result.result,
-    reasons: result.reasons,
-  }));
-  return result.result === 'clear' ? 0 : 1;
 }
 
 async function runBacktest(opts, io, kit) {
@@ -201,7 +148,7 @@ async function runBacktest(opts, io, kit) {
   const unmarkedNotMerge = [];
   for (const pull of merged) {
     const { result, input } = await gate({
-      repo: opts.repo, prNumber: pull.number, repoDir: opts['repo-dir'], callerLane: null, replay: true, manifestFile: opts.manifest ?? null,
+      repo: opts.repo, prNumber: pull.number, repoDir: opts['repo-dir'], replay: true, manifestFile: opts.manifest ?? null,
     }, io);
     const marker = input === null ? null : markerOf(input.mergeMessage);
     io.out(JSON.stringify({
@@ -226,48 +173,14 @@ async function runBacktest(opts, io, kit) {
   return 0;
 }
 
-const blockMerge = (io, message) => {
-  io.err(`merge blocked: ${message}`);
-  return 2;
-};
-
-// PreToolUse hook: allows the merge tool only when the gate says `merge` and the
-// call matches the verdict's merge object. Exit 2 blocks, so every failure blocks.
-async function runHook(opts, io) {
-  try {
-    const call = JSON.parse(await io.stdin());
-    if (typeof call?.tool_name !== 'string') return blockMerge(io, 'malformed tool call');
-    if (!call.tool_name.endsWith('__merge_pull_request')) return 0;
-    const t = call.tool_input;
-    const repo = typeof t?.owner === 'string' && typeof t?.repo === 'string' ? `${t.owner}/${t.repo}` : '';
-    if (!isRepo(repo)) return blockMerge(io, 'malformed tool input');
-    const { result } = await gate({ repo, prNumber: t.pullNumber, repoDir: opts['repo-dir'], callerLane: null, titleLane: { commitMessage: t.commit_message }, replay: false, manifestFile: null }, io);
-    if (result.verdict !== 'merge') {
-      const first = result.reasons[0];
-      return blockMerge(io, `verdict ${result.verdict}${first ? ` (${first.code}${first.detail === undefined ? '' : `: ${first.detail}`})` : ''}`);
-    }
-    const { method, expectedHeadSha, commitMessage } = result.merge;
-    if (t.expectedHeadSha !== expectedHeadSha) return blockMerge(io, `expectedHeadSha must be ${expectedHeadSha}`);
-    if (t.merge_method !== method) return blockMerge(io, `merge_method must be ${method}`);
-    if (typeof t.commit_message !== 'string' || !t.commit_message.split('\n').map((l) => l.replace(/\r$/, '')).includes(commitMessage)) {
-      return blockMerge(io, `commit_message must contain the line: ${commitMessage}`);
-    }
-    return 0;
-  } catch (error) {
-    return blockMerge(io, String(error?.message ?? error));
-  }
-}
-
-// Evaluates a pull request as the hook does for a merge call that carries the selected
-// lane's own marker, and squash-merges it when the verdict is `merge` and this kit
-// checkout is the commit the manifest pins. One write, no retry; any other case writes nothing.
+// Evaluates a pull request as `evaluate` does, and squash-merges it with the lane's
+// marker when the verdict is `merge` and this kit checkout is the commit the manifest
+// pins. One write, no retry; any other case writes nothing.
 async function runMerge(opts, io, kit) {
   const { result, input } = await gate({
     repo: opts.repo,
     prNumber: Number(opts.pr),
     repoDir: opts['repo-dir'],
-    callerLane: null,
-    titleLane: { commitMessage: null, selfMarker: true },
     replay: false,
     manifestFile: null,
   }, io);
@@ -313,7 +226,7 @@ async function runTend(opts, io, kit) {
   if (!queue.ok) return queueError(io, kit, queue.error, queue.detail);
   const skipped = [];
   for (const number of queue.pulls) {
-    const { result } = await gate({ repo: opts.repo, prNumber: number, repoDir: opts['repo-dir'], callerLane: null, replay: false, manifestFile: null }, io);
+    const { result } = await gate({ repo: opts.repo, prNumber: number, repoDir: opts['repo-dir'], replay: false, manifestFile: null }, io);
     const step = tendStep(result);
     if (step.error !== undefined) return queueError(io, kit, step.error, `pull request #${number}: ${step.detail}`);
     if (step.action === 'skip') {
@@ -358,7 +271,7 @@ async function runAudit(opts, io, kit) {
 
 /**
  * @param {string[]} argv
- * @param {object} [overrides] test seams: collect, run, readFile, stdin, out, err, cliDir, now
+ * @param {object} [overrides] test seams: collect, run, readFile, out, err, cliDir, now
  * @returns {Promise<number>} the exit code
  */
 export async function main(argv, overrides = {}) {
@@ -366,11 +279,6 @@ export async function main(argv, overrides = {}) {
     collect: realCollect,
     run: realRun,
     readFile: (path) => fsReadFile(path, 'utf8'),
-    stdin: async () => {
-      const chunks = [];
-      for await (const chunk of process.stdin) chunks.push(chunk);
-      return Buffer.concat(chunks).toString('utf8');
-    },
     out: (line) => process.stdout.write(`${line}\n`),
     err: (line) => process.stderr.write(`${line}\n`),
     cliDir: dirname(fileURLToPath(import.meta.url)),
@@ -386,9 +294,7 @@ export async function main(argv, overrides = {}) {
     for (const line of USAGE) io.err(line);
     return 2;
   }
-  if (parsed.command === 'hook') return runHook(parsed.opts, io);
   const kit = await kitCommit(io.run, io.cliDir);
-  if (parsed.command === 'check-paths') return runCheckPaths(parsed.opts, io, kit);
   if (parsed.command === 'backtest') return runBacktest(parsed.opts, io, kit);
   if (parsed.command === 'merge') return runMerge(parsed.opts, io, kit);
   if (parsed.command === 'tend') return runTend(parsed.opts, io, kit);

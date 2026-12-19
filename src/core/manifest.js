@@ -63,35 +63,16 @@ function checkLinePattern(value, where, errors) {
   if (error !== null) errors.push(`${where}: ${error}`);
 }
 
-function checkKeyNames(value, where, errors) {
-  const ok = Array.isArray(value) && value.length > 0 && value.every((k) => typeof k === 'string' && k !== '') &&
-    new Set(value).size === value.length;
-  if (!ok) errors.push(`${where}: must be a non-empty array of distinct non-empty strings`);
-}
-
-function checkHeadings(value, where, errors) {
-  const ok = Array.isArray(value) && value.length > 0 && new Set(value).size === value.length &&
-    value.every((h) => typeof h === 'string' && h.startsWith('## ') && !/[\r\n]/.test(h));
-  if (!ok) errors.push(`${where}: must be a non-empty array of distinct heading lines, each starting with "## "`);
-}
-
 // Content rules. They only add holds.
 function checkContentRules(rules, errors) {
   if (!isObject(rules)) {
     errors.push('content_rules: must be an object');
     return;
   }
-  checkKeys(rules, [], ['hold_on_add_delete', 'hold_on_line_change', 'keys_only', 'front_matter_only', 'sections_only'], 'content_rules', errors);
+  checkKeys(rules, [], ['hold_on_add_delete', 'hold_on_line_change'], 'content_rules', errors);
   if (Object.hasOwn(rules, 'hold_on_add_delete')) checkPatterns(rules.hold_on_add_delete, 'content_rules.hold_on_add_delete', errors);
   if (Object.hasOwn(rules, 'hold_on_line_change')) {
     checkRuleEntries(rules.hold_on_line_change, 'content_rules.hold_on_line_change', 'pattern', checkLinePattern, errors);
-  }
-  if (Object.hasOwn(rules, 'keys_only')) checkRuleEntries(rules.keys_only, 'content_rules.keys_only', 'keys', checkKeyNames, errors);
-  if (Object.hasOwn(rules, 'front_matter_only')) {
-    checkRuleEntries(rules.front_matter_only, 'content_rules.front_matter_only', 'keys', checkKeyNames, errors);
-  }
-  if (Object.hasOwn(rules, 'sections_only')) {
-    checkRuleEntries(rules.sections_only, 'content_rules.sections_only', 'sections', checkHeadings, errors);
   }
 }
 
@@ -101,10 +82,8 @@ function checkLane(name, lane, errors) {
     errors.push(`${where}: must be an object`);
     return;
   }
-  checkKeys(lane, ['kind', 'base', 'auto_merge', 'tier', 'max_changed_lines', 'marker'], ['freeze_while_open', 'title_prefix', 'max_review_requests', 'max_fix_rounds', 'max_open'], where, errors);
-  if (Object.hasOwn(lane, 'kind') && lane.kind !== 'queue' && lane.kind !== 'caller') {
-    errors.push(`${where}.kind: must be "queue" or "caller"`);
-  }
+  checkKeys(lane, ['kind', 'base', 'auto_merge', 'tier', 'marker'], ['freeze_while_open', 'max_fix_rounds', 'max_open'], where, errors);
+  if (Object.hasOwn(lane, 'kind') && lane.kind !== 'queue') errors.push(`${where}.kind: must be "queue"`);
   if (Object.hasOwn(lane, 'base')) {
     const error = branchError(lane.base);
     if (error) errors.push(`${where}.base: ${error}`);
@@ -117,30 +96,9 @@ function checkLane(name, lane, errors) {
     if (!isObject(tier)) {
       errors.push(`${where}.tier: must be an object`);
     } else {
-      checkKeys(tier, ['default', 'strong_review'], ['auto'], `${where}.tier`, errors);
-      if (Object.hasOwn(tier, 'default') && tier.default !== 'auto' && tier.default !== 'hold') {
-        errors.push(`${where}.tier.default: must be "auto" or "hold"`);
-      }
-      if (tier.default === 'hold' && !Object.hasOwn(tier, 'auto')) {
-        errors.push(`${where}.tier.auto: required when default is "hold"`);
-      }
-      if (tier.default === 'auto' && Object.hasOwn(tier, 'auto')) {
-        errors.push(`${where}.tier.auto: forbidden when default is "auto"`);
-      }
+      checkKeys(tier, ['default', 'auto'], [], `${where}.tier`, errors);
+      if (Object.hasOwn(tier, 'default') && tier.default !== 'hold') errors.push(`${where}.tier.default: must be "hold"`);
       if (Object.hasOwn(tier, 'auto')) checkPatterns(tier.auto, `${where}.tier.auto`, errors);
-      if (Object.hasOwn(tier, 'strong_review')) checkPatterns(tier.strong_review, `${where}.tier.strong_review`, errors);
-    }
-  }
-  if (Object.hasOwn(lane, 'max_changed_lines')) {
-    const n = lane.max_changed_lines;
-    if (n !== null && !(Number.isSafeInteger(n) && n > 0)) {
-      errors.push(`${where}.max_changed_lines: must be a positive integer or null`);
-    }
-  }
-  if (Object.hasOwn(lane, 'max_review_requests')) {
-    const n = lane.max_review_requests;
-    if (n !== null && !(Number.isSafeInteger(n) && n > 0)) {
-      errors.push(`${where}.max_review_requests: must be a positive integer or null`);
     }
   }
   if (Object.hasOwn(lane, 'max_fix_rounds')) {
@@ -165,13 +123,6 @@ function checkLane(name, lane, errors) {
           if (error) errors.push(`${where}.freeze_while_open.${key}: ${error}`);
         }
       }
-    }
-  }
-  if (Object.hasOwn(lane, 'title_prefix')) {
-    const prefix = lane.title_prefix;
-    if (lane.kind !== 'caller') errors.push(`${where}.title_prefix: allowed only on a caller lane`);
-    if (typeof prefix !== 'string' || prefix === '' || /[\r\n]/.test(prefix)) {
-      errors.push(`${where}.title_prefix: must be a non-empty one-line string`);
     }
   }
   if (Object.hasOwn(lane, 'marker')) {
@@ -208,13 +159,10 @@ export function parseManifest(text) {
   }
   if (Object.hasOwn(manifest, 'checks')) {
     const checks = manifest.checks;
-    const ok = checks === 'none' ||
-      (Array.isArray(checks) && checks.length > 0 && checks.every((c) => typeof c === 'string' && c !== ''));
-    if (!ok) errors.push('checks: must be "none" or a non-empty array of check names');
+    const ok = Array.isArray(checks) && checks.length > 0 && checks.every((c) => typeof c === 'string' && c !== '');
+    if (!ok) errors.push('checks: must be a non-empty array of check names');
   }
-  if (Object.hasOwn(manifest, 'codex_clean') && manifest.codex_clean !== 'no_blocking' && manifest.codex_clean !== 'no_findings') {
-    errors.push('codex_clean: must be "no_blocking" or "no_findings"');
-  }
+  if (Object.hasOwn(manifest, 'codex_clean') && manifest.codex_clean !== 'no_blocking') errors.push('codex_clean: must be "no_blocking"');
   if (Object.hasOwn(manifest, 'hold_paths')) checkPatterns(manifest.hold_paths, 'hold_paths', errors);
   if (Object.hasOwn(manifest, 'content_rules')) checkContentRules(manifest.content_rules, errors);
   if (Object.hasOwn(manifest, 'lanes')) {
@@ -229,17 +177,6 @@ export function parseManifest(text) {
         checkLane(name, lane, errors);
       }
       if (queueLanes > 1) errors.push('lanes: at most one lane may have kind "queue"');
-      // At most one lane can match a title: no prefix may start with another.
-      const prefixed = Object.entries(lanes)
-        .filter(([, lane]) => isObject(lane) && typeof lane.title_prefix === 'string' && lane.title_prefix !== '');
-      for (let i = 0; i < prefixed.length; i += 1) {
-        for (let j = i + 1; j < prefixed.length; j += 1) {
-          const [a, b] = [prefixed[i], prefixed[j]];
-          if (a[1].title_prefix.startsWith(b[1].title_prefix) || b[1].title_prefix.startsWith(a[1].title_prefix)) {
-            errors.push(`lanes: title_prefix of "${a[0]}" and "${b[0]}" overlap`);
-          }
-        }
-      }
     }
   }
   if (errors.length > 0) return { ok: false, code: 'manifest-invalid', errors };

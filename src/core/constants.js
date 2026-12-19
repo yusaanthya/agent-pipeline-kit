@@ -61,11 +61,6 @@ export const FLOOR = Object.freeze([
 // A content rule reads at most 1 MiB per blob.
 export const CONTENT_MAX_BYTES = 1048576;
 
-// Deepest nesting of a JSON file that `keys_only` reads. JSON.parse can recur
-// only as far as the remaining stack allows, so a fixed cap keeps live and
-// replay in agreement.
-export const JSON_MAX_DEPTH = 512;
-
 export const HALT_LABEL = 'pipeline-halt';
 
 export const QUEUE_BRANCH = /^claude\/item-([a-z0-9][a-z0-9-]*)$/;
@@ -79,7 +74,6 @@ export const VERDICT_ORDER = Object.freeze([
   'wait:freeze',
   'blocked',
   'hold:owner',
-  'hold:strong-review',
   'wait',
   'fix:ci',
   'fix:codex',

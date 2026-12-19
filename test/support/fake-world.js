@@ -22,7 +22,7 @@ const manifest = JSON.stringify({
   lanes: {
     runner: {
       kind: 'queue', base: 'main', auto_merge: true,
-      tier: { default: 'auto', strong_review: [] }, max_changed_lines: null,
+      tier: { default: 'hold', auto: ['**'] },
       marker: 'Auto-Merged-By: test-runner',
       freeze_while_open: { head: 'preview', base: 'main' },
     },

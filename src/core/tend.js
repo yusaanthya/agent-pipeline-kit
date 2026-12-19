@@ -6,7 +6,6 @@ import { queueLane } from './queue.js';
 // The note the run writes when it marks a pull request for the owner, per cap reason.
 const CAP_NOTES = Object.freeze([
   ['fix-round-cap', 'Fix-round cap reached; left for the owner.'],
-  ['review-cap', 'Review-request cap reached; left for the owner.'],
 ]);
 
 /**

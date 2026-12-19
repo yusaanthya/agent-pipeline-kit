@@ -10,7 +10,6 @@ import { isRefName, makeGit } from './git.js';
 import { makeGithub } from './github.js';
 
 const REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
-const LANE_NAME = /^[a-z][a-z0-9-]*$/;
 const SHA = /^[0-9a-f]{40}$/;
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const MANIFEST_PATH = '.agent-line/manifest.json';
@@ -20,19 +19,18 @@ function need(condition, message) {
 }
 
 /**
- * @param {{repo: string, prNumber: number, repoDir: string, callerLane?: string|null, titleLane?: {commitMessage: string|null, selfMarker?: boolean}|null, replay?: boolean, manifestFile?: string|null}} options
+ * @param {{repo: string, prNumber: number, repoDir: string, replay?: boolean, manifestFile?: string|null}} options
  * @param {{run: Function, readFile: (path: string) => Promise<string>, pid?: number}} deps
  * @returns {Promise<import('../core/verdict.js').GateInput>} throws on any failed or unexpected API or git result
  */
 export async function collect(options, deps) {
-  const { repo, prNumber, repoDir, callerLane = null, titleLane = null, replay = false, manifestFile = null } = options;
+  const { repo, prNumber, repoDir, replay = false, manifestFile = null } = options;
   need(typeof repo === 'string' && REPO.test(repo) && !repo.split('/').some((part) => part === '.' || part === '..'), 'invalid repository name');
   need(Number.isSafeInteger(prNumber) && prNumber > 0, 'invalid pull request number');
   need(typeof repoDir === 'string' && repoDir !== '' && !repoDir.includes('\0'), 'invalid repository directory');
-  need(callerLane === null || (typeof callerLane === 'string' && LANE_NAME.test(callerLane)), 'invalid lane name');
 
   const gh = makeGithub(deps.run);
-  return withRefs(deps, repoDir, (git, refs, state) => gather({ repo, prNumber, callerLane, titleLane, replay, manifestFile }, { gh, git, readFile: deps.readFile, refs, state }));
+  return withRefs(deps, repoDir, (git, refs, state) => gather({ repo, prNumber, replay, manifestFile }, { gh, git, readFile: deps.readFile, refs, state }));
 }
 
 // Runs `fn` with the private ref names and deletes the refs it fetched afterwards.
@@ -117,7 +115,7 @@ async function readChanges(git, mergeBase, headSha, manifestText) {
   return { files, contents };
 }
 
-async function gather({ repo, prNumber, callerLane, titleLane, replay, manifestFile }, { gh, git, readFile, refs, state }) {
+async function gather({ repo, prNumber, replay, manifestFile }, { gh, git, readFile, refs, state }) {
   const limits = [];
 
   // 1. Repository and pull request.
@@ -236,8 +234,6 @@ async function gather({ repo, prNumber, callerLane, titleLane, replay, manifestF
     schema: 1,
     repo,
     manifestText,
-    callerLane,
-    titleLane,
     asOf,
     pr: {
       number: prNumber,
@@ -264,36 +260,6 @@ async function gather({ repo, prNumber, callerLane, titleLane, replay, manifestF
     mergeCommit,
     limits,
   };
-}
-
-/**
- * The input of `evaluatePaths`: the diff between a base branch and a head commit
- * that may exist only in the clone.
- * @param {{repo: string, repoDir: string, base: string, head: string, lane?: string|null, item?: string|null, manifestFile?: string|null}} options
- * @param {{run: Function, readFile: (path: string) => Promise<string>, pid?: number}} deps
- * @returns {Promise<{manifestText: string|null, base: {ref: string, sha: string}, mergeBase: string, lane: string|null, item: string|null, files: object[], contents: object}>}
- *          throws on any failed or unexpected API or git result
- */
-export async function collectPaths(options, deps) {
-  const { repo, repoDir, base, head, lane = null, item = null, manifestFile = null } = options;
-  need(typeof repo === 'string' && REPO.test(repo) && !repo.split('/').some((part) => part === '.' || part === '..'), 'invalid repository name');
-  need(typeof repoDir === 'string' && repoDir !== '' && !repoDir.includes('\0'), 'invalid repository directory');
-  need(isRefName(base), 'invalid base branch name');
-  need(typeof head === 'string' && SHA.test(head), 'invalid head SHA');
-  need(lane === null || (typeof lane === 'string' && LANE_NAME.test(lane)), 'invalid lane name');
-  const gh = makeGithub(deps.run);
-  return withRefs(deps, repoDir, async (git, refs, state) => {
-    const defaultBranch = (await gh.get(`/repos/${repo}`))?.default_branch;
-    need(isRefName(defaultBranch), `invalid ref name for the default branch: ${JSON.stringify(defaultBranch)}`);
-    state.fetching = true;
-    await git.fetch([`+refs/heads/${defaultBranch}:${refs.trust}`, `+refs/heads/${base}:${refs.base}`]);
-    need(await git.resolve(head) === head, 'the head commit is not in the clone');
-    const baseSha = await git.resolve(refs.base);
-    const manifestText = manifestFile !== null ? await deps.readFile(manifestFile) : await git.textAt(refs.trust, MANIFEST_PATH);
-    const mergeBase = await git.mergeBase(baseSha, head);
-    const { files, contents } = await readChanges(git, mergeBase, head, manifestText);
-    return { manifestText, base: { ref: base, sha: baseSha }, mergeBase, lane, item, files, contents };
-  });
 }
 
 // A pull request of a list, with the fields `tend` and `pick` read.

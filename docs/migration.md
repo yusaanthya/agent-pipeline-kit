@@ -22,22 +22,9 @@ flowchart TD
   end
 ```
 
-## Shared gate
-
-The caller runs the gate and handles the verdict. A `merge` verdict lets the caller proceed through its normal permission checks. The PreToolUse hook is the adapter for single-repo sessions; see [Install the hook](gate.md#install-the-hook). Use an explicit procedure call in environments where the hook probe cannot establish reliable coverage.
-
-```mermaid
-flowchart TD
-  call["Any session wants to merge"] --> gate{"gate<br/>one tested program"}
-  gate -->|"merge"| pass["Normal permission handling<br/>and classifier still apply"] --> done["Merge as the owner<br/>deploys fire as today"]
-  gate -->|"hold"| hold["Runner: denied, left for the owner<br/>Interactive: ask the owner"]
-  gate -->|"fix / update / wait / blocked"| deny["Runner: denied with the reason<br/>Interactive: ask recommended, not decided"]
-  how["Who runs the gate<br/>single-repo session: PreToolUse hook<br/>multi-repo session and Codex: procedure call"] -.-> gate
-```
-
 ## Workflow
 
-The night runner, local review loop, and owner session share the gate. Keep one existing runner per queue. The caller reruns `evaluate` after review or owner confirmation and immediately before merging, then requires the merge to match the reviewed head SHA. Owner confirmation and strong review resolve holds in the owner-directed path. Unattended merges require a `merge` verdict. The operator schedules morning replay. Direct-push detection and GitHub control drift checks are planned.
+The night runner merges through the gate; one existing runner per queue. The caller reruns `evaluate` immediately before merging and requires the merge to match the evaluated head SHA, or runs `merge`, which does both. Unattended merges require a `merge` verdict, and a hold goes to the owner. The operator schedules morning replay.
 
 ```mermaid
 flowchart TD
@@ -47,11 +34,9 @@ flowchart TD
   ci --> g{"gate"}
   g -->|"fix: go back and fix"| r
   g -->|"merge"| m["Merged"]
-  g -->|"hold: strong review"| s["Local strong-model review<br/>review loop started by the owner"]
   g -->|"hold: owner"| o["Owner<br/>cloud or local session"]
   r -->|"round cap, or 6 h without progress"| d["Parked<br/>one question and a recommended answer"]
   d --> o
-  s -->|"Owner-directed merge after review and gate rerun"| m
   o -->|"Owner confirms and reruns the gate"| m
   m --> desk["Morning desk<br/>replays the gate the next day"]
   desk -.->|"anomalies and to-do lists"| o
@@ -64,7 +49,6 @@ stateDiagram-v2
   state "Open" as Open
   state "Waiting" as Waiting
   state "Fixing" as Fixing
-  state "Awaiting strong review" as Strong
   state "Awaiting owner" as Owner
   state "Merged" as Merged
   state "Closed" as Closed
@@ -74,9 +58,6 @@ stateDiagram-v2
   Open --> Fixing: fix - CI failed or Codex P0 or P1
   Fixing --> Open: runner pushes a fix
   Fixing --> Owner: round cap, or 6 h without progress
-  Open --> Strong: hold - strong review
-  Strong --> Merged: owner-directed merge after review and gate rerun
-  Strong --> Strong: review worker pushes a fix, re-review
   Open --> Owner: hold - owner, FAILED prefix, or draft
   Owner --> Merged: owner confirms and reruns the gate
   Owner --> Closed: owner rejects
@@ -87,33 +68,31 @@ stateDiagram-v2
 
 ## Repository layout
 
-The target includes the hook and its bootstrap, and a planned shared runner procedure. The bootstrap fetches the pinned kit commit by SHA, checks the fetched commit against the pin and runs it; it does not check that the commit is reachable from the kit’s default branch, and the owner approves pin changes. Keep the consumer as the sole attached repository for a hook-based session and read the public kit at its owner-approved pin. The cloud probe showed that one pinned file can be read anonymously at its raw URL and that the pinned commit can be fetched through the cloud Git proxy, which is credentialed, so only the raw read is anonymous. The kit is not vendored. The public kit uses synthetic or public fixtures. Private consumer names, account and deployment settings, queue and report data, and secrets stay outside it. Existing GitHub controls stay in force. The current CLI reads the manifest and returns verdicts.
+The manifest pins a kit commit by SHA, and the owner approves pin changes. The kit is not vendored. The public kit uses synthetic or public fixtures. Private consumer names, account and deployment settings, queue and report data, and secrets stay outside it. Existing GitHub controls stay in force.
 
 ```mermaid
 flowchart TD
   subgraph KIT["agent-pipeline-kit, public, one copy"]
-    k["Gate library and tests<br/>hook script<br/>generic runner procedure<br/>queue and report formats, templates"]
+    k["Gate library and tests<br/>queue item format"]
   end
   subgraph REPO["Each consumer repository keeps only"]
     m1["manifest<br/>pins a kit commit"]
-    m2["rules.md<br/>this repository's own rules"]
-    m3["hook settings and bootstrap"]
+    m2["its own run procedure and rules"]
     m4["queue and reports"]
   end
   subgraph RUN["When a scheduled task runs"]
-    rd["Read the manifest"] --> ft["Fetch the kit at the pinned commit"] --> go["Follow the generic procedure plus rules.md"]
+    rd["Read the manifest"] --> ft["Fetch the kit at the pinned commit"] --> go["Follow the repository's own procedure:<br/>tend, merge, pick"]
   end
   k -.->|"referenced by commit SHA"| m1
   m1 --> rd
   m2 --> go
-  m3 -->|"runs the gate on a merge call"| go
   go -->|"writes"| m4
 ```
 
 ## Shared policy and cutover
 
-The target policy combines an immutable kit floor with a consumer allowlist that defaults to a hold. Three readers share the kit floor and the consumer manifest: the PR evaluator, which `tend` also uses, the `check-paths` command, and the runner hook. Today the runner hook gates only merge tool calls. Enforcing the floor patterns marked for write and push checks in the hook is the target and is not implemented yet.
+The policy combines an immutable kit floor with a consumer allowlist that defaults to a hold. The PR evaluator, which `tend` and `merge` also use, is the one reader of the kit floor and the consumer manifest.
 
 The kit is also the queue loop of a run, not only a gate in overlay: `tend` and `pick` give one behaviour for each rule of tending and claiming; only numbers and the base branch are manifest settings. Each consumer adopts them in its own change. Rules only one repository has stay in that repository's procedure.
 
-For merges, start by backtesting and running the gate in shadow mode. During overlay, require both the existing rules and the gate to allow an unattended merge. Switch only after every existing hold has equivalent coverage or an explicit, recorded retirement, the path check without a PR exists, and the branch used to read policy is settled. Then replace duplicated rules with a pointer to the shared policy. [Historical hook plan](https://github.com/yusaanthya/agent-pipeline-kit/blob/7d311aba10120e0ebd1026700e8e07e62b81f878/docs/implementation-plan.md#11-slice-4-the-hook-reads-the-same-policy) · [Historical open questions](https://github.com/yusaanthya/agent-pipeline-kit/blob/7d311aba10120e0ebd1026700e8e07e62b81f878/docs/open-questions.md)
+For merges, start by backtesting and running the gate in shadow mode. During overlay, require both the existing rules and the gate to allow an unattended merge. Switch only after every existing hold has equivalent coverage or an explicit, recorded retirement, and the branch used to read policy is settled. Then replace duplicated rules with a pointer to the shared policy. [Historical open questions](https://github.com/yusaanthya/agent-pipeline-kit/blob/7d311aba10120e0ebd1026700e8e07e62b81f878/docs/open-questions.md)

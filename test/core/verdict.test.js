@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluate } from '../../src/core/verdict.js';
 import {
-  SHA, BASE_SHA, baseline, baselineManifest, editManifest, withCaller, asCaller, deepFreeze,
+  SHA, BASE_SHA, baseline, baselineManifest, editManifest, deepFreeze,
   codexSummary, file, addedFile, checkRun,
 } from '../support/baseline.js';
 
@@ -49,25 +49,13 @@ row('7c', 'a missing head repository is a fork', (i) => { i.pr.headRepo = ''; },
 row(8, 'pull request closed, live', (i) => { i.pr.state = 'closed'; }, 'blocked:not-open', 'not-open');
 row(9, 'no files', (i) => { i.files = []; }, 'blocked:empty-diff', 'empty-diff');
 row(10, 'a path with lossy decoding', (i) => { i.files.push(file('bad�.txt', { pathBytesOk: false })); }, 'blocked:input', 'path-encoding');
-row(11, 'head feature/x, no caller lane', (i) => { i.pr.headRef = 'feature/x'; }, 'hold:owner', 'no-lane');
+row(11, 'head feature/x', (i) => { i.pr.headRef = 'feature/x'; }, 'hold:owner', 'no-lane');
 row('12a', 'head claude/item-Sim-1', (i) => { i.pr.headRef = 'claude/item-Sim-1'; }, 'hold:owner', 'no-lane');
 row('12b', 'head claude/item-../x', (i) => { i.pr.headRef = 'claude/item-../x'; }, 'hold:owner', 'no-lane');
 row('12c', 'head with a trailing newline', (i) => { i.pr.headRef = 'claude/item-sim-1\n'; }, 'hold:owner', 'no-lane');
 row('12d', 'head claude/item-', (i) => { i.pr.headRef = 'claude/item-'; }, 'hold:owner', 'no-lane');
 row(13, 'base release', (i) => { i.pr.baseRef = 'release'; }, 'hold:owner', 'base-mismatch');
 row('13b', 'base differs in case', (i) => { i.pr.baseRef = 'Main'; }, 'hold:owner', 'base-mismatch');
-row(14, 'caller lane not in the manifest', (i) => { i.pr.headRef = 'feature/x'; i.callerLane = 'nightly'; }, 'blocked:lane', 'unknown-lane');
-row('14b', 'caller lane naming the queue lane, head not in the queue form', (i) => {
-  i.pr.headRef = 'feature/x';
-  i.callerLane = 'runner';
-}, 'blocked:lane', 'unknown-lane');
-row(15, 'queue head plus a different caller lane', (i) => { withCaller(i); i.callerLane = 'nightly'; }, 'blocked:lane', 'lane-conflict');
-row('15b', 'queue head plus the queue lane as caller lane', (i) => { i.callerLane = 'runner'; }, 'merge', null);
-row(16, 'caller lane that exists, head feature/x', (i) => { asCaller(i); }, 'merge', null);
-row('16b', 'a caller lane has no queue item, so the report is a floor path', (i) => {
-  asCaller(i);
-  i.files.push(addedFile('.agent-line/reports/sim-1.md'));
-}, 'hold:owner', 'floor');
 row(17, 'auto_merge false', (i) => { editManifest(i, (m) => { m.lanes.runner.auto_merge = false; }); }, 'hold:owner', 'auto-merge-off');
 row(18, 'queue item absent', (i) => { i.queueItemText = null; }, 'hold:owner', 'queue-item-missing');
 row('18b', 'queue item not collected', (i) => { delete i.queueItemText; }, 'hold:owner', 'queue-item-missing');
@@ -138,7 +126,7 @@ row(29, 'path in hold_paths', (i) => {
   editManifest(i, (m) => { m.hold_paths = ['docs/private/**']; });
   i.files.push(file('docs/private/a.md'));
 }, 'hold:owner', 'hold-path');
-const allowlist = (i) => editManifest(i, (m) => { m.lanes.runner.tier = { default: 'hold', auto: ['src/**'], strong_review: [] }; });
+const allowlist = (i) => editManifest(i, (m) => { m.lanes.runner.tier = { default: 'hold', auto: ['src/**'] }; });
 row(30, 'allowlist: docs/a.md is not listed; the report stays', (i) => {
   allowlist(i);
   setFiles(i, file('docs/a.md'), addedFile('.agent-line/reports/sim-1.md'));
@@ -151,27 +139,6 @@ row('31b', 'allowlist: another item report is not exempt', (i) => {
   allowlist(i);
   setFiles(i, file('src/a/b.go'), addedFile('.agent-line/reports/sim-1.md'), addedFile('.agent-line/reports/sim-2.md'));
 }, 'hold:owner', 'floor', ['not-in-allowlist']);
-row(32, 'path in strong_review', (i) => {
-  editManifest(i, (m) => { m.lanes.runner.tier.strong_review = ['docs/**']; });
-  i.files.push(file('docs/a.md'));
-}, 'hold:strong-review', 'strong-review-path');
-row(33, 'a floor path that is also in strong_review', (i) => {
-  editManifest(i, (m) => { m.lanes.runner.tier.strong_review = ['.github/**']; });
-  i.files.push(file('.github/workflows/ci.yml'));
-}, 'hold:owner', 'floor', ['strong-review-path']);
-row(34, 'max_changed_lines 150, 150 lines', (i) => {
-  editManifest(i, (m) => { m.lanes.runner.max_changed_lines = 150; });
-  setFiles(i, file('src/x.go', { added: 100, deleted: 40 }), addedFile('.agent-line/reports/sim-1.md', { added: 10 }));
-}, 'merge', null);
-row(35, 'max_changed_lines 150, 151 lines', (i) => {
-  editManifest(i, (m) => { m.lanes.runner.max_changed_lines = 150; });
-  setFiles(i, file('src/x.go', { added: 100, deleted: 40 }), addedFile('.agent-line/reports/sim-1.md', { added: 11 }));
-}, 'hold:owner', 'too-large');
-row('35b', 'a binary numstat entry counts as 0 lines', (i) => {
-  editManifest(i, (m) => { m.lanes.runner.max_changed_lines = 5; });
-  setFiles(i, file('src/x.go', { added: 2, deleted: 1 }), file('src/y.dat', { added: null, deleted: null }), addedFile('.agent-line/reports/sim-1.md', { added: 2 }));
-}, 'merge', null);
-row(36, 'checks none', (i) => { editManifest(i, (m) => { m.checks = 'none'; }); i.checkRuns = []; }, 'hold:owner', 'checks-none');
 row('37a', 'no check run', (i) => { i.checkRuns = []; }, 'wait:ci', 'check-missing');
 row('37b', 'check run from another app', (i) => { i.checkRuns = [checkRun({ app: { slug: 'other-app' } })]; }, 'wait:ci', 'check-missing');
 row('37c', 'check run with another name', (i) => { i.checkRuns = [checkRun({ name: 'Check' })]; }, 'wait:ci', 'check-missing');
@@ -245,42 +212,6 @@ row('52c', 'replay: a failure that started after asOf does not count', (i) => {
   replay(i);
   i.checkRuns = [checkRun({ id: 1 }), checkRun({ id: 2, conclusion: 'failure', started_at: '2026-11-10T13:00:00Z' })];
 }, 'merge', null);
-row(53, 'replay: no queue branch, merge message has a caller lane marker', (i) => {
-  replay(i);
-  asCaller(i);
-  i.callerLane = null;
-  i.mergeMessage = 'feat: x\n\nAuto-Merged-By: test-nightly\n';
-}, 'merge', null);
-row(54, 'replay: no queue branch, no matching marker', (i) => {
-  replay(i);
-  asCaller(i);
-  i.callerLane = null;
-  i.mergeMessage = 'feat: x\n\nAuto-Merged-By: someone-else\n';
-}, 'hold:owner', 'no-lane');
-row('54b', 'replay: the marker must be a whole line', (i) => {
-  replay(i);
-  asCaller(i);
-  i.callerLane = null;
-  i.mergeMessage = 'feat: x\n\nsee Auto-Merged-By: test-nightly here\n';
-}, 'hold:owner', 'no-lane');
-row('54c', 'replay: the queue lane marker is not a caller lane marker', (i) => {
-  replay(i);
-  asCaller(i);
-  i.callerLane = null;
-  i.mergeMessage = 'feat: x\n\nAuto-Merged-By: test-runner\n';
-}, 'hold:owner', 'no-lane');
-row('54d', 'replay: two caller lanes with one marker give no lane', (i) => {
-  replay(i);
-  asCaller(i);
-  editManifest(i, (m) => { m.lanes.other = { ...m.lanes.nightly }; });
-  i.callerLane = null;
-  i.mergeMessage = 'feat: x\n\nAuto-Merged-By: test-nightly\n';
-}, 'hold:owner', 'no-lane');
-row('54e', 'live: the merge message is not read', (i) => {
-  asCaller(i);
-  i.callerLane = null;
-  i.mergeMessage = 'feat: x\n\nAuto-Merged-By: test-nightly\n';
-}, 'hold:owner', 'no-lane');
 row(55, 'replay: halt issue closed before asOf', (i) => {
   replay(i);
   i.haltIssues = [{ number: 3, createdAt: '2026-11-01T00:00:00Z', closedAt: '2026-11-09T00:00:00Z' }];
@@ -306,30 +237,10 @@ row('55e', 'replay: promotion closed before asOf', (i) => {
 row('55f', 'replay: a draft flag of false is taken as given', (i) => { replay(i); i.pr.draft = false; }, 'merge', null);
 row('55g', 'replay: base not an ancestor still counts', (i) => { replay(i); i.baseIsAncestor = false; }, 'update:base', 'base-not-ancestor');
 
-// Added rows 58 to 64 (queue form without a queue lane; report exemptions).
-const callerOnly = (i) => {
-  editManifest(i, (m) => { delete m.lanes.runner; });
-  withCaller(i);
-  i.files = [file('src/x.go')];
-};
-row(58, 'queue-form head, manifest without a queue lane, no caller lane', (i) => { callerOnly(i); }, 'hold:owner', 'no-lane');
-row(59, 'queue-form head, no queue lane, caller lane passed', (i) => { callerOnly(i); i.callerLane = 'nightly'; }, 'merge', null);
-row(60, 'queue-form head, no queue lane, another caller lane passed', (i) => { callerOnly(i); i.callerLane = 'weekly'; }, 'blocked:lane', 'unknown-lane');
-row(61, 'replay: queue-form head, no queue lane, marker in the merge message', (i) => {
-  replay(i);
-  callerOnly(i);
-  i.mergeMessage = 'feat: x\n\nAuto-Merged-By: test-nightly\n';
-}, 'merge', null);
-row(62, 'strong_review pattern does not catch the own report', (i) => {
-  editManifest(i, (m) => { m.lanes.runner.tier.strong_review = ['**/*.md']; });
-}, 'merge', null);
+// Report exemptions.
 row(63, 'hold_paths still applies to the own report', (i) => {
   editManifest(i, (m) => { m.hold_paths = ['.agent-line/reports/**']; });
 }, 'hold:owner', 'hold-path');
-row(64, 'strong_review still catches another file', (i) => {
-  editManifest(i, (m) => { m.lanes.runner.tier.strong_review = ['**/*.md']; });
-  i.files.push(file('docs/a.md'));
-}, 'hold:strong-review', 'strong-review-path');
 row('64b', 'allowlist does not hold the own report, but holds docs/a.md only', (i) => {
   allowlist(i);
   i.files.push(file('docs/a.md'));
@@ -340,12 +251,12 @@ const bytesOf = (text) => new TextEncoder().encode(text);
 const blob = (text) => ({ state: 'present', size: bytesOf(text).length, bytes: bytesOf(text) });
 const rules = (content) => (input) => editManifest(input, (m) => { m.content_rules = content; });
 const setContents = (input, path, base, head) => { input.contents = { ...(input.contents ?? {}), [path]: { base: blob(base), head: blob(head) } }; };
-const allow = (...patterns) => (input) => editManifest(input, (m) => { m.lanes.runner.tier = { default: 'hold', auto: patterns, strong_review: [] }; });
-const KEYS = { keys_only: [{ glob: 'tools/*/config.json', keys: ['version'] }] };
-const versionOnly = (input) => {
-  rules(KEYS)(input);
-  input.files.push(file('tools/a/config.json'));
-  setContents(input, 'tools/a/config.json', '{"version":1,"x":1}', '{"version":2,"x":1}');
+const allow = (...patterns) => (input) => editManifest(input, (m) => { m.lanes.runner.tier = { default: 'hold', auto: patterns }; });
+const STATUS = { hold_on_line_change: [{ glob: 'docs/specs/**', pattern: '^Status:' }] };
+const bodyOnly = (input) => {
+  rules(STATUS)(input);
+  input.files.push(file('docs/specs/a.md'));
+  setContents(input, 'docs/specs/a.md', 'Status: draft\nbody\n', 'Status: draft\nnew body\n');
 };
 
 row(65, 'hold_on_add_delete holds an added file that the allowlist allows', (i) => {
@@ -369,42 +280,24 @@ row(67, 'a content-rule path that is a floor path', (i) => {
 row(68, 'the own report matched by a content rule it violates', (i) => {
   rules({ hold_on_add_delete: ['.agent-line/reports/**'] })(i);
 }, 'hold:owner', 'rule-add-delete');
-row(69, 'keys_only with only the named key changed, in the allowlist', (i) => {
-  allow('src/**', 'tools/**')(i);
-  versionOnly(i);
-}, 'merge', null);
-row(70, 'keys_only with only the named key changed, outside the allowlist', (i) => {
-  allow('src/**')(i);
-  versionOnly(i);
-}, 'hold:owner', 'not-in-allowlist');
-row('70b', 'keys_only with an unnamed key changed, in the allowlist', (i) => {
-  allow('src/**', 'tools/**')(i);
-  versionOnly(i);
-  setContents(i, 'tools/a/config.json', '{"version":1,"x":1}', '{"version":1,"x":2}');
-}, 'hold:owner', 'rule-keys');
 row(71, 'contents missing for a target', (i) => {
-  versionOnly(i);
+  bodyOnly(i);
   delete i.contents;
 }, 'blocked:input', 'content-missing');
 row('71b', 'a target whose base side is absent although the status is M', (i) => {
-  versionOnly(i);
-  i.contents['tools/a/config.json'].base = { state: 'absent' };
+  bodyOnly(i);
+  i.contents['docs/specs/a.md'].base = { state: 'absent' };
 }, 'blocked:input', 'content-missing');
 row('71c', 'a missing target with a hold: blocked comes first', (i) => {
-  rules({ ...KEYS, hold_on_add_delete: ['docs/**'] })(i);
-  i.files.push(file('tools/a/config.json'), addedFile('docs/x.md'));
+  rules({ ...STATUS, hold_on_add_delete: ['docs/**'] })(i);
+  i.files.push(file('docs/specs/a.md'), addedFile('docs/x.md'));
 }, 'blocked:input', 'content-missing', ['rule-add-delete']);
 row('71d', 'contents given for a path that no rule targets are ignored', (i) => {
   setContents(i, 'src/x.go', 'a', 'b');
 }, 'merge', null);
 row('71e', 'no rule matches: no contents are needed', (i) => {
-  rules(KEYS)(i);
+  rules(STATUS)(i);
 }, 'merge', null);
-row('75', 'content rules apply in a caller lane', (i) => {
-  asCaller(i);
-  rules({ hold_on_add_delete: ['src/**'] })(i);
-  i.files = [addedFile('src/new.go')];
-}, 'hold:owner', 'rule-add-delete');
 row('76', 'content rules apply when no lane resolves', (i) => {
   i.pr.headRef = 'feature/x';
   rules({ hold_on_add_delete: ['src/**'] })(i);
@@ -420,17 +313,6 @@ row('77b', 'a file under hold_on_line_change whose body changes only', (i) => {
   i.files.push(file('docs/specs/a.md'));
   setContents(i, 'docs/specs/a.md', 'Status: draft\nbody\n', 'Status: draft\nnew body\n');
 }, 'merge', null);
-row('78', 'a file under front_matter_only whose description changes only', (i) => {
-  rules({ front_matter_only: [{ glob: 'docs/guides/**/*.md', keys: ['description'] }] })(i);
-  i.files.push(file('docs/guides/a.md'));
-  setContents(i, 'docs/guides/a.md', '---\nname: x\ndescription: a\n---\nbody\n', '---\nname: x\ndescription: b\n---\nbody\n');
-}, 'merge', null);
-row('78b', 'a file under front_matter_only with a malformed front matter', (i) => {
-  rules({ front_matter_only: [{ glob: 'docs/guides/**/*.md', keys: ['description'] }] })(i);
-  i.files.push(file('docs/guides/a.md'));
-  setContents(i, 'docs/guides/a.md', '---\nname: x\n---\nbody\n', '--- \nname: x\n---\nbody\n');
-}, 'hold:owner', 'rule-front-matter');
-
 for (const r of rows) {
   test(`verdict ${r.id}: ${r.name}`, () => {
     const input = baseline();
@@ -449,7 +331,7 @@ for (const r of rows) {
     if (r.verdict === 'merge') {
       assert.equal(result.merge.method, 'squash');
       assert.equal(result.merge.expectedHeadSha, SHA);
-      assert.match(result.merge.commitMessage, /^Auto-Merged-By: test-(runner|nightly)$/);
+      assert.equal(result.merge.commitMessage, 'Auto-Merged-By: test-runner');
       assert.notEqual(result.lane, null);
     } else {
       // 57: merge is null for every non-merge verdict
@@ -464,12 +346,6 @@ test('verdict 1: merge parameters of the baseline', () => {
   assert.equal(result.lane, 'runner');
   assert.deepEqual(result.codex, { state: 'clean', code: null });
   assert.deepEqual(result.limits, []);
-});
-
-test('verdict 16: a caller lane merges with its own marker', () => {
-  const result = evaluate(asCaller(baseline()));
-  assert.equal(result.lane, 'nightly');
-  assert.equal(result.merge.commitMessage, 'Auto-Merged-By: test-nightly');
 });
 
 test('verdict 3: the halt reason comes first and every reason is listed', () => {
@@ -548,17 +424,6 @@ test('lane-dependent conditions are skipped when there is no lane, the others st
   assert.equal(result.lane, null);
 });
 
-test('a blocked lane skips the lane-dependent conditions', () => {
-  const input = baseline();
-  input.pr.headRef = 'feature/x';
-  input.callerLane = 'nightly';
-  input.pr.baseRef = 'release';
-  setFiles(input, file('src/x.go'));
-  const result = evaluate(input);
-  assert.deepEqual(result.reasons.map((r) => r.code), ['unknown-lane']);
-  assert.equal(result.lane, null);
-});
-
 test('the freeze applies only to the lane that declares it', () => {
   const input = baseline();
   input.pulls = [promotion];
@@ -571,45 +436,35 @@ test('title markers work anywhere in the title, in any case', () => {
   assert.equal(evaluate(input).reasons[0].code, 'title-marker');
 });
 
-test('verdict 49: every Codex state under both modes', () => {
+test('verdict 49: every Codex state', () => {
   const comment = { id: 5, user: { id: 199175422, login: 'chatgpt-codex-connector[bot]' }, commit_id: SHA, original_commit_id: SHA };
   const cases = [
-    { name: 'no summary', set: (i) => { i.codex.comments = []; }, nb: 'wait:codex', nf: 'wait:codex' },
-    { name: 'stale', set: (i) => { i.codex.comments = [codexSummary({ commit_sha: 'f'.repeat(40) })]; }, nb: 'wait:codex', nf: 'wait:codex' },
-    { name: 'running', set: (i) => { i.codex.comments = [codexSummary({ status: 'running' })]; }, nb: 'wait:codex', nf: 'wait:codex' },
-    { name: 'error', set: (i) => { i.codex.comments = [codexSummary({ status: 'failed' })]; }, nb: 'blocked:codex', nf: 'blocked:codex' },
+    { name: 'no summary', set: (i) => { i.codex.comments = []; }, want: 'wait:codex' },
+    { name: 'stale', set: (i) => { i.codex.comments = [codexSummary({ commit_sha: 'f'.repeat(40) })]; }, want: 'wait:codex' },
+    { name: 'running', set: (i) => { i.codex.comments = [codexSummary({ status: 'running' })]; }, want: 'wait:codex' },
+    { name: 'error', set: (i) => { i.codex.comments = [codexSummary({ status: 'failed' })]; }, want: 'blocked:codex' },
     { name: 'unclassified', set: (i) => {
       i.codex.comments = [codexSummary({ has_any_findings: true })];
       i.codex.reviewComments = [{ ...comment, body: 'Unknown' }];
-    }, nb: 'blocked:codex', nf: 'fix:codex' },
-    { name: 'unverified', set: (i) => { i.codex.comments = [codexSummary({ has_any_findings: true })]; }, nb: 'blocked:codex', nf: 'fix:codex' },
+    }, want: 'blocked:codex' },
+    { name: 'unverified', set: (i) => { i.codex.comments = [codexSummary({ has_any_findings: true })]; }, want: 'blocked:codex' },
     { name: 'blocking', set: (i) => {
       i.codex.comments = [codexSummary({ has_any_findings: true })];
       i.codex.reviewComments = [{ ...comment, body: '[P0] x' }];
-    }, nb: 'fix:codex', nf: 'fix:codex' },
+    }, want: 'fix:codex' },
     { name: 'advisory', set: (i) => {
       i.codex.comments = [codexSummary({ has_any_findings: true, has_unresolved_findings: true })];
       i.codex.reviewComments = [{ ...comment, body: '[P2] x' }];
-    }, nb: 'merge', nf: 'fix:codex' },
-    { name: 'clean', set: () => {}, nb: 'merge', nf: 'merge' },
-    { name: 'clean, security review running', set: (i) => { i.codex.comments = [codexSummary({}, { status: 'running' })]; }, nb: 'merge', nf: 'wait:codex' },
-    { name: 'clean, security review with findings', set: (i) => {
-      i.codex.comments = [codexSummary({}, { status: 'completed', has_any_findings: true })];
-    }, nb: 'merge', nf: 'fix:codex' },
-    { name: 'clean, security review completed', set: (i) => {
-      i.codex.comments = [codexSummary({}, { status: 'completed', has_any_findings: false })];
-    }, nb: 'merge', nf: 'merge' },
+    }, want: 'merge' },
+    { name: 'clean', set: () => {}, want: 'merge' },
     { name: 'changes requested', set: (i) => {
       i.codex.reviews = [{ id: 8, user: { id: 199175422, login: 'chatgpt-codex-connector[bot]' }, state: 'CHANGES_REQUESTED', body: '', commit_id: SHA }];
-    }, nb: 'fix:codex', nf: 'fix:codex' },
+    }, want: 'fix:codex' },
   ];
   for (const c of cases) {
-    for (const [mode, key] of [['no_blocking', 'nb'], ['no_findings', 'nf']]) {
-      const input = baseline();
-      editManifest(input, (m) => { m.codex_clean = mode; });
-      c.set(input);
-      assert.equal(evaluate(input).verdict, c[key], `${c.name} under ${mode}`);
-    }
+    const input = baseline();
+    c.set(input);
+    assert.equal(evaluate(input).verdict, c.want, c.name);
   }
 });
 
@@ -639,7 +494,7 @@ test('replay: a Codex finding created after asOf is ignored', () => {
 });
 
 test('verdict 56: evaluate does not mutate its input and is deterministic', () => {
-  for (const make of [baseline, () => { const i = baseline(); replay(i); return i; }, () => asCaller(baseline())]) {
+  for (const make of [baseline, () => { const i = baseline(); replay(i); return i; }]) {
     const input = deepFreeze(make());
     const copy = structuredClone(input);
     const first = evaluate(input);
@@ -664,10 +519,10 @@ test('the baseline files and manifest are valid for the documented baseline', ()
 
 test('verdict 72: replay with content rules gives the same verdict and reasons as live', () => {
   const scenarios = [
-    (i) => { allow('src/**', 'tools/**')(i); versionOnly(i); },
-    (i) => { allow('src/**', 'tools/**')(i); versionOnly(i); setContents(i, 'tools/a/config.json', '{"version":1,"x":1}', '{"version":1,"x":9}'); },
+    (i) => { bodyOnly(i); },
+    (i) => { bodyOnly(i); setContents(i, 'docs/specs/a.md', 'Status: draft\n', 'Status: final\n'); },
     (i) => { rules({ hold_on_add_delete: ['docs/**'] })(i); i.files.push(addedFile('docs/x.md')); },
-    (i) => { versionOnly(i); delete i.contents; },
+    (i) => { bodyOnly(i); delete i.contents; },
   ];
   for (const make of scenarios) {
     const live = baseline();
@@ -682,12 +537,11 @@ test('verdict 72: replay with content rules gives the same verdict and reasons a
   }
 });
 
-test('verdict 74: content reasons follow other reasons for each entry, and too-large follows all entries', () => {
+test('verdict 74: content reasons follow other reasons for each entry', () => {
   const input = baseline();
   editManifest(input, (m) => {
     m.hold_paths = ['docs/b.md'];
-    m.lanes.runner.tier = { default: 'hold', auto: ['src/**'], strong_review: [] };
-    m.lanes.runner.max_changed_lines = 3;
+    m.lanes.runner.tier = { default: 'hold', auto: ['src/**'] };
     m.content_rules = {
       hold_on_add_delete: ['docs/**'],
       hold_on_line_change: [{ glob: 'docs/**', pattern: '^Status:' }],
@@ -710,17 +564,15 @@ test('verdict 74: content reasons follow other reasons for each entry, and too-l
     { verdict: 'hold:owner', code: 'hold-path', detail: 'docs/b.md' },
     { verdict: 'hold:owner', code: 'not-in-allowlist', detail: 'docs/b.md' },
     { verdict: 'hold:owner', code: 'rule-add-delete', detail: 'docs/b.md: deleted' },
-    { verdict: 'hold:owner', code: 'too-large', detail: '8 > 3' },
   ]);
 });
 
 test('verdict 73: with content rules, evaluate does not mutate its input and is deterministic', () => {
   const make = () => {
     const i = baseline();
-    allow('src/**', 'tools/**', 'docs/**')(i);
-    rules({ ...KEYS, hold_on_add_delete: ['docs/**'], hold_on_line_change: [{ glob: 'docs/**', pattern: '^Status:' }] })(i);
-    i.files.push(file('tools/a/config.json'), file('docs/s.md'));
-    setContents(i, 'tools/a/config.json', '{"version":1,"x":1}', '{"version":2,"x":2}');
+    allow('src/**', 'docs/**')(i);
+    rules({ hold_on_add_delete: ['docs/**'], hold_on_line_change: [{ glob: 'docs/**', pattern: '^Status:' }] })(i);
+    i.files.push(file('docs/s.md'));
     setContents(i, 'docs/s.md', 'Status: a\n', 'Status: b\n');
     return i;
   };
@@ -730,36 +582,16 @@ test('verdict 73: with content rules, evaluate does not mutate its input and is 
     const second = evaluate(input);
     assert.deepEqual(first, second);
     assert.deepEqual(input, copy);
-    assert.deepEqual(first.reasons.map((r) => r.code), ['rule-keys', 'rule-line-change']);
+    assert.deepEqual(first.reasons.map((r) => r.code), ['rule-line-change']);
   }
 });
 
 test('no reason of a content rule carries file text', () => {
   const input = baseline();
-  rules({ hold_on_line_change: [{ glob: 'docs/**', pattern: 'SECRET-TEXT' }], keys_only: [{ glob: 'docs/*.json', keys: ['v'] }] })(input);
-  input.files.push(file('docs/a.md'), file('docs/b.json'));
+  rules({ hold_on_line_change: [{ glob: 'docs/**', pattern: 'SECRET-TEXT' }] })(input);
+  input.files.push(file('docs/a.md'));
   setContents(input, 'docs/a.md', 'SECRET-TEXT one\n', 'SECRET-TEXT two\n');
-  setContents(input, 'docs/b.json', '{"SECRET-TEXT":1}', '{"SECRET-TEXT":2}');
   const result = evaluate(input);
-  assert.deepEqual(result.reasons.map((r) => r.code), ['rule-line-change', 'rule-line-change', 'rule-keys']);
+  assert.deepEqual(result.reasons.map((r) => r.code), ['rule-line-change']);
   assert.ok(!JSON.stringify(result).includes('SECRET-TEXT'));
-});
-
-test('title lane: selfMarker stands for a merge message that is exactly the selected lane marker', () => {
-  const caller = (titleLane) => {
-    const input = asCaller(baseline(), { title_prefix: 'chore(nightly): ' });
-    input.callerLane = null;
-    input.pr.title = 'chore(nightly): tidy';
-    input.titleLane = titleLane;
-    return input;
-  };
-  assert.equal(evaluate(caller({ commitMessage: null, selfMarker: true })).verdict, 'merge');
-  assert.equal(evaluate(caller({ commitMessage: null, selfMarker: true })).lane, 'nightly');
-  assert.equal(evaluate(caller({ commitMessage: 'Auto-Merged-By: test-nightly' })).verdict, 'merge');
-  const without = evaluate(caller({ commitMessage: null }));
-  assert.equal(without.verdict, 'hold:owner');
-  assert.equal(without.reasons[0].code, 'lane-marker-mismatch');
-  const twin = caller({ commitMessage: null, selfMarker: true });
-  editManifest(twin, (m) => { m.lanes.weekly = { ...m.lanes.nightly, title_prefix: 'chore(weekly): ' }; });
-  assert.equal(evaluate(twin).reasons[0].code, 'lane-marker-mismatch');
 });

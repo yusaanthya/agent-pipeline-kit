@@ -142,37 +142,21 @@ export function readCodexState({ headSha, comments, reviewComments, reviews, asO
 
 const reason = (verdict, code, detail) => (detail === undefined ? { verdict, code } : { verdict, code, detail });
 
-function securityReason(security) {
-  if (security === null || security === undefined) return null;
-  if (typeof security !== 'object' || Array.isArray(security)) return reason('blocked:codex', 'security-review-status');
-  if (security.status === null || security.status === undefined) return null;
-  if (['running', 'pending', 'queued'].includes(security.status)) return reason('wait:codex', 'security-review-incomplete');
-  if (security.status !== 'completed') return reason('blocked:codex', 'security-review-status');
-  return security.has_any_findings === false ? null : reason('fix:codex', 'security-findings');
-}
-
 /**
- * Maps a Codex state to a reason by the manifest's `codex_clean`.
- * @param {'no_blocking'|'no_findings'} mode
+ * Maps a Codex state to a reason: an advisory finding does not stop a merge.
  * @returns {{verdict: string, code: string, detail?: string}|null}
  */
-export function codexReason(codexState, mode) {
-  if (mode !== 'no_blocking' && mode !== 'no_findings') throw new Error(`unknown codex_clean mode: ${mode}`);
-  const strict = mode === 'no_findings';
+export function codexReason(codexState) {
   switch (codexState.state) {
     case 'pending':
       return reason('wait:codex', codexState.code);
     case 'error':
-      if (strict && (codexState.code === 'finding-unclassified' || codexState.code === 'findings-unverified')) {
-        return reason('fix:codex', codexState.code);
-      }
       return reason('blocked:codex', codexState.code);
     case 'blocking':
       return reason('fix:codex', codexState.code);
     case 'advisory':
-      return strict ? reason('fix:codex', 'finding-present') : null;
     case 'clean':
-      return strict ? securityReason(codexState.securityReview) : null;
+      return null;
     default:
       throw new Error(`unknown codex state: ${codexState.state}`);
   }

@@ -2,7 +2,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { main } from '../../src/cli.js';
-import { BOT, codexSummary } from '../support/baseline.js';
 import { SHAS } from '../support/fake-world.js';
 import { codexCleanOn, merge, mergeArgv, REPO, trustManifestKey } from '../support/scenario.js';
 
@@ -140,7 +139,7 @@ test('merge: the write cannot start / gh is missing or times out / merged: false
   assert.match(world.result.detail, /timed out/);
 });
 
-// Criterion 2: the verdict is the hook's, for a merge call whose message is exactly the lane marker.
+// Criterion 2: the verdict is the one `evaluate` gives.
 test('merge: queue lane / the checks are missing / wait:ci, no write', async () => {
   const { code, result, puts } = await merge({ rest: { [`/repos/${REPO}/commits/${SHAS.HEAD}/check-runs?filter=all`]: { check_runs: [] } } });
   assert.equal(code, 1);
@@ -165,58 +164,19 @@ test('merge: pull request targets another branch / the lane merges into main / h
   assert.ok(codes(result).includes('base-mismatch'));
 });
 
-// Caller lanes selected by the pull request title prefix.
-const callerLane = (prefix, marker) => ({
-  kind: 'caller', base: 'main', auto_merge: true, tier: { default: 'hold', auto: ['src/**'], strong_review: [] },
-  max_changed_lines: null, marker, title_prefix: prefix,
-});
-const prefixManifest = JSON.stringify({
-  schema: 1, kit: 'a'.repeat(40), checks: ['check'], codex_clean: 'no_blocking', hold_paths: [],
-  lanes: {
-    runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'auto', strong_review: [] }, max_changed_lines: null, marker: 'Auto-Merged-By: test-runner' },
-    nightly: callerLane('chore(nightly): ', 'Auto-Merged-By: test-nightly'),
-    weekly: callerLane('chore(weekly): ', 'Auto-Merged-By: test-weekly'),
-  },
-});
-const callerWorld = (title, headRef = 'routine/tidy') => ({
-  pr: { title, head: { sha: SHAS.HEAD, ref: headRef, repo: { full_name: 'owner/repo' } } },
-  blobs: { [trustManifestKey]: prefixManifest },
-  diffRaw: `:100644 100644 ${SHAS.S_OLD} ${SHAS.S_NEW} M\0src/x.go\0`,
-  numstat: '3\t1\tsrc/x.go\0',
-});
-
-test('merge: title has a caller lane prefix / the command writes that lane marker / merged under that lane', async () => {
-  for (const [title, lane, marker] of [['chore(nightly): tidy', 'nightly', 'Auto-Merged-By: test-nightly'], ['chore(weekly): tidy', 'weekly', 'Auto-Merged-By: test-weekly']]) {
-    const { code, result, puts } = await merge(callerWorld(title));
-    assert.equal(code, 0);
-    assert.equal(result.lane, lane);
-    assert.equal(puts.length, 1);
-    assert.equal(JSON.parse(puts[0].options.input).commit_message, marker);
-    assert.equal(JSON.parse(puts[0].options.input).commit_title, `${title} (#7)`);
-  }
-});
-
-test('merge: title matches no prefix / a caller-lane branch / hold:owner no-lane, no write', async () => {
-  const { code, result, puts } = await merge(callerWorld('feat: chore(nightly): tidy'));
+test('merge: head is not a queue branch / the lane is a queue lane / hold:owner no-lane, no write', async () => {
+  const { code, result, puts } = await merge({
+    pr: { head: { sha: SHAS.HEAD, ref: 'routine/tidy', repo: { full_name: 'owner/repo' } } },
+    diffRaw: `:100644 100644 ${SHAS.S_OLD} ${SHAS.S_NEW} M\0src/x.go\0`,
+    numstat: '3\t1\tsrc/x.go\0',
+  });
   assert.equal(code, 1);
   assert.equal(puts.length, 0);
   assert.equal(result.verdict, 'hold:owner');
   assert.deepEqual(codes(result), ['no-lane']);
 });
 
-test('merge: title starts with or contains an owner marker / a caller prefix is present / no write', async () => {
-  for (const [title, expected] of [
-    ['[FAILED] chore(nightly): tidy', ['no-lane', 'title-marker']],
-    ['[NEEDS-DECISION] chore(nightly): tidy', ['no-lane', 'title-marker']],
-    ['chore(nightly): tidy [FAILED]', ['title-marker']],
-    ['chore(nightly): tidy [needs-decision]', ['title-marker']],
-  ]) {
-    const { code, result, puts } = await merge(callerWorld(title));
-    assert.equal(code, 1, title);
-    assert.equal(puts.length, 0, title);
-    assert.equal(result.verdict, 'hold:owner', title);
-    assert.deepEqual(codes(result), expected, title);
-  }
+test('merge: title starts with or contains an owner marker / no write', async () => {
   for (const title of ['[FAILED] x', 'fix: x [NEEDS-DECISION]']) {
     const { code, result, puts } = await merge({ pr: { title } });
     assert.equal(code, 1, title);
@@ -225,50 +185,10 @@ test('merge: title starts with or contains an owner marker / a caller prefix is 
   }
 });
 
-test('merge: queue-branch pull request whose title has a caller prefix / the title is ignored / queue lane merged with its marker', async () => {
-  const { code, result, puts } = await merge({ pr: { title: 'chore(nightly): tidy' }, blobs: { [trustManifestKey]: prefixManifest } });
-  assert.equal(code, 0);
-  assert.equal(result.lane, 'runner');
-  assert.equal(JSON.parse(puts[0].options.input).commit_message, 'Auto-Merged-By: test-runner');
-});
-
-test('merge: two caller lanes share a marker / the title selects one / hold:owner lane-marker-mismatch, as the hook does for that message', async () => {
-  const twin = JSON.stringify({ ...JSON.parse(prefixManifest), lanes: { ...JSON.parse(prefixManifest).lanes, weekly: callerLane('chore(weekly): ', 'Auto-Merged-By: test-nightly') } });
-  const { code, result, puts } = await merge({ ...callerWorld('chore(nightly): tidy'), blobs: { [trustManifestKey]: twin } });
-  assert.equal(code, 1);
-  assert.equal(puts.length, 0);
-  assert.deepEqual(codes(result), ['lane-marker-mismatch']);
-});
-
-const request = (id) => ({ id, user: { id: 1000 + id, login: 'owner' }, body: `${'@'}codex review`, created_at: '2026-11-10T09:00:00Z' });
-
-test('merge: review cap reached / a clean or a P1 Codex review / decision unchanged', async () => {
-  const manifest = JSON.stringify({
-    schema: 1, kit: 'a'.repeat(40), checks: ['check'], codex_clean: 'no_blocking', hold_paths: [],
-    lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'auto', strong_review: [] }, max_changed_lines: null, marker: 'Auto-Merged-By: test-runner', max_review_requests: 2 } },
-  });
-  const clean = codexCleanOn()[`/repos/${REPO}/issues/7/comments`];
-  const finding = { id: 10, user: BOT, body: '**[P1] Fix this**', commit_id: SHAS.HEAD, original_commit_id: SHAS.HEAD, created_at: '2026-11-10T10:01:00Z' };
-  const blobs = { [trustManifestKey]: manifest };
-  const allowed = await merge({ blobs, rest: { [`/repos/${REPO}/issues/7/comments`]: [...clean, request(1), request(2), request(3)] } });
-  assert.equal(allowed.code, 0);
-  assert.equal(allowed.puts.length, 1);
-  const flagged = codexSummary({ commit_sha: SHAS.HEAD, has_any_findings: true, has_unresolved_findings: true });
-  const blocked = await merge({
-    blobs,
-    rest: { [`/repos/${REPO}/issues/7/comments`]: [flagged, request(1), request(2)], [`/repos/${REPO}/pulls/7/comments`]: [finding] },
-  });
-  assert.equal(blocked.code, 1);
-  assert.equal(blocked.puts.length, 0);
-  assert.equal(blocked.result.verdict, 'hold:owner');
-  assert.equal(blocked.result.reasons[0].code, 'review-cap');
-  assert.equal(blocked.result.reasons[0].detail, '2 >= 2');
-});
-
 test('merge: fix-round cap reached / a clean review, a failed check or an unreadable log / merged, hold, blocked', async () => {
   const manifest = JSON.stringify({
     schema: 1, kit: 'a'.repeat(40), checks: ['check'], codex_clean: 'no_blocking', hold_paths: [],
-    lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'auto', strong_review: [] }, max_changed_lines: null, marker: 'Auto-Merged-By: test-runner', max_fix_rounds: 2 } },
+    lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'hold', auto: ['**'] }, marker: 'Auto-Merged-By: test-runner', max_fix_rounds: 2 } },
   });
   const firstParentLog = 'fix: a\n\nReview-fix-round: 1\n\nfix: b\n\nReview-fix-round: 2\n';
   const base = { blobs: { [trustManifestKey]: manifest }, firstParentLog };

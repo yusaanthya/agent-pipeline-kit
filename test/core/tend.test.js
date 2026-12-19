@@ -12,22 +12,16 @@ test('tendStep: merge, fix:ci, fix:codex and update:base give a changing action'
   assert.deepEqual(tendStep(verdict('update:base', [reason('update:base', 'base-not-ancestor')])), { action: 'update' });
 });
 
-test('tendStep: a fix-round or review cap gives mark with the note the run writes', () => {
+test('tendStep: a fix-round cap gives mark with the note the run writes', () => {
   assert.deepEqual(tendStep(verdict('hold:owner', [reason('hold:owner', 'fix-round-cap', '3 >= 3'), reason('fix:ci', 'check-failed', 'check')])), {
     action: 'mark', note: 'Fix-round cap reached; left for the owner.',
-  });
-  assert.deepEqual(tendStep(verdict('hold:owner', [reason('hold:owner', 'review-cap', '5 >= 5'), reason('fix:codex', 'codex-blocking')])), {
-    action: 'mark', note: 'Review-request cap reached; left for the owner.',
-  });
-  assert.deepEqual(tendStep(verdict('hold:owner', [reason('hold:owner', 'review-cap', '5 >= 5'), reason('hold:owner', 'fix-round-cap', '3 >= 3')])), {
-    action: 'mark', note: 'Fix-round cap reached; left for the owner. Review-request cap reached; left for the owner.',
   });
 });
 
 test('tendStep: every other hold, blocked and wait verdict is skipped', () => {
   const rows = [
     ['hold:owner', 'draft'], ['hold:owner', 'title-marker'], ['hold:owner', 'auto-merge-off'], ['hold:owner', 'not-in-allowlist'],
-    ['hold:strong-review', 'strong-review-path'], ['blocked:manifest', 'manifest-json'], ['blocked:not-open', 'not-open'],
+    ['blocked:manifest', 'manifest-json'], ['blocked:not-open', 'not-open'],
     ['blocked:not-mergeable', 'not-mergeable'], ['blocked:input', 'path-encoding'], ['wait:ci', 'check-running'], ['wait:codex', 'stale-review'],
     ['wait:halt', 'halt-issue-open'], ['wait:freeze', 'promotion-open'], ['wait:mergeable', 'mergeable-unknown'],
   ];
@@ -42,7 +36,7 @@ test('tendStep: a collect-failed reason is an error, never a skip', () => {
 
 const manifest = (lane = {}) => JSON.stringify({
   schema: 1, kit: 'a'.repeat(40), checks: ['check'], codex_clean: 'no_blocking', hold_paths: [],
-  lanes: { runner: { kind: 'queue', base: 'preview', auto_merge: true, tier: { default: 'auto', strong_review: [] }, max_changed_lines: null, marker: 'Auto-Merged-By: r', ...lane } },
+  lanes: { runner: { kind: 'queue', base: 'preview', auto_merge: true, tier: { default: 'hold', auto: ['**'] }, marker: 'Auto-Merged-By: r', ...lane } },
 });
 const pull = (number, headRef, extra = {}) => ({ number, state: 'open', headRef, headRepo: 'owner/repo', baseRef: 'preview', createdAt: '2026-11-10T10:00:00Z', ...extra });
 
@@ -61,10 +55,10 @@ test('tendPulls: queue heads of this repository into the lane base, oldest first
   assert.deepEqual(tendPulls(manifest(), 'owner/repo', pulls), { ok: true, lane: 'runner', pulls: [1, 4, 2, 3, 5] });
 });
 
-test('tendPulls: a missing or invalid manifest, or one without a queue lane, is an error', () => {
+test('tendPulls: a missing or invalid manifest, or one whose lane is not a queue lane, is an error', () => {
   assert.equal(tendPulls(null, 'owner/repo', []).error, 'manifest-missing');
   assert.equal(tendPulls('{', 'owner/repo', []).error, 'manifest-json');
   const caller = JSON.parse(manifest());
   caller.lanes.runner.kind = 'caller';
-  assert.equal(tendPulls(JSON.stringify(caller), 'owner/repo', []).error, 'no-queue-lane');
+  assert.equal(tendPulls(JSON.stringify(caller), 'owner/repo', []).error, 'manifest-invalid');
 });

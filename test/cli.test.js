@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { main } from '../src/cli.js';
-import { baseline, BOT, SHA, codexSummary, checkRun, editManifest } from './support/baseline.js';
+import { baseline, codexSummary, checkRun } from './support/baseline.js';
 
 const KIT = '7'.repeat(40);
 
@@ -62,8 +62,8 @@ test('cli: evaluate exits 1 on any other verdict', async () => {
 test('cli: evaluate passes the options to the collector', async () => {
   let seen;
   const h = makeIo({ collect: async (options) => { seen = options; return cleanInput(); } });
-  await main([...evalArgs, '--lane', 'nightly', '--manifest', '/tmp/m.json'], h.io);
-  assert.deepEqual(seen, { repo: 'owner/repo', prNumber: 7, repoDir: '/clone', callerLane: 'nightly', replay: false, manifestFile: '/tmp/m.json' });
+  await main([...evalArgs, '--manifest', '/tmp/m.json'], h.io);
+  assert.deepEqual(seen, { repo: 'owner/repo', prNumber: 7, repoDir: '/clone', replay: false, manifestFile: '/tmp/m.json' });
 });
 
 test('cli: a collection failure is blocked:input, never an empty result, exit 1', async () => {
@@ -133,7 +133,7 @@ const usageRows = [
   { name: 'merge without its options', argv: ['merge'] },
   { name: 'help is not a command', argv: ['--help'] },
   { name: 'unknown option', argv: [...evalArgs, '--force', 'x'] },
-  { name: 'option without a value', argv: [...evalArgs, '--lane'] },
+  { name: 'option without a value', argv: [...evalArgs, '--manifest'] },
   { name: 'option whose value looks like an option', argv: ['evaluate', '--repo', '--pr', '7', '--repo-dir', '/c'] },
   { name: 'duplicate option', argv: [...evalArgs, '--pr', '8'] },
   { name: 'positional argument', argv: [...evalArgs, 'extra'] },
@@ -146,7 +146,7 @@ const usageRows = [
   { name: 'non-numeric pr', argv: ['evaluate', '--repo', 'owner/repo', '--pr', 'seven', '--repo-dir', '/c'] },
   { name: 'zero pr', argv: ['evaluate', '--repo', 'owner/repo', '--pr', '0', '--repo-dir', '/c'] },
   { name: 'pr with leading zero', argv: ['evaluate', '--repo', 'owner/repo', '--pr', '07', '--repo-dir', '/c'] },
-  { name: 'bad lane name', argv: [...evalArgs, '--lane', 'Bad Lane'] },
+  { name: '--lane on evaluate', argv: [...evalArgs, '--lane', 'nightly'] },
   { name: '--lane on replay', argv: [...replayArgs, '--lane', 'nightly'] },
   { name: '--since on evaluate', argv: [...evalArgs, '--since', '2026-11-01T00:00:00Z'] },
   { name: 'backtest without --until', argv: ['backtest', '--repo', 'owner/repo', '--repo-dir', '/c', '--since', '2026-11-01T00:00:00Z'] },
@@ -224,7 +224,7 @@ test('cli backtest: lines in ascending merged_at order, then one summary line', 
   assert.deepEqual(summary.anomalies, []);
   assert.deepEqual(summary.unmarkedNotMerge, []);
   assert.equal(summary.kit, KIT);
-  assert.ok(h.collected.every((o) => o.replay === true && o.callerLane === null));
+  assert.ok(h.collected.every((o) => o.replay === true));
 });
 
 test('cli backtest: anomalies and unmarkedNotMerge come from markers and verdicts', async () => {
@@ -298,26 +298,4 @@ test('cli backtest: a replay that merges with a limit keeps its limits', async (
   });
   await main(btArgs, h.io);
   assert.deepEqual(JSON.parse(h.out[0]).limits, ['halt-label-timing', 'codex-edited-after-merge']);
-});
-
-test('cli replay: review requests after asOf / cap 2 with one request before and one after / the later one does not count', async () => {
-  const request = (id, created_at) => ({ id, user: { id: 5, login: 'owner' }, body: '@codex review', created_at });
-  const finding = { id: 10, user: BOT, body: '**[P1] Fix this**', commit_id: SHA, original_commit_id: SHA, created_at: '2026-11-10T10:01:00Z', updated_at: '2026-11-10T10:01:00Z' };
-  const input = (second) => {
-    const i = replayInput();
-    editManifest(i, (m) => { m.lanes.runner.max_review_requests = 2; });
-    i.codex = {
-      comments: [codexSummary({ has_any_findings: true, has_unresolved_findings: true }), request(2, '2026-11-10T09:00:00Z'), second],
-      reviewComments: [finding],
-      reviews: [],
-    };
-    return i;
-  };
-  const codes = async (second) => {
-    const h = makeIo({ collect: async () => input(second) });
-    await main(replayArgs, h.io);
-    return JSON.parse(h.out[0]).reasons.map((r) => r.code);
-  };
-  assert.deepEqual(await codes(request(3, '2026-11-10T13:00:00Z')), ['p0-p1']);
-  assert.deepEqual(await codes(request(3, 'not a time')), ['review-cap', 'p0-p1']);
 });

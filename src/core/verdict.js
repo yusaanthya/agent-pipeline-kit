@@ -15,8 +15,6 @@ import { readCodexState, codexReason } from './codex.js';
  * @property {1} schema
  * @property {string} repo                 'owner/name'; compared case-insensitively
  * @property {string|null} manifestText    raw manifest text; null if the file does not exist
- * @property {string|null} callerLane      lane passed by a procedure call; null otherwise
- * @property {{commitMessage: string|null, selfMarker?: boolean}|null} [titleLane]  select the caller lane by title prefix; commitMessage is the hook's merge call message; `selfMarker` (the `merge` command) stands for a message that is exactly the selected lane's marker
  * @property {string|null} asOf            ISO 8601 UTC merge time for replay; null for live
  * @property {PullFacts} pr
  * @property {FileChange[]} files          merge-base..head, from git
@@ -35,7 +33,7 @@ import { readCodexState, codexReason } from './codex.js';
  * @property {{number: number, headRef: string, headRepo: string, baseRef: string, createdAt: string, closedAt: string|null}[]} pulls
  *           live: open pull requests; replay: candidates for the freeze, any state
  * @property {string|null} [firstParentLog] output of `git log --first-parent --format=%B <merge base>..<head>`; read only when a lane sets max_fix_rounds; missing means no count
- * @property {string|null} mergeMessage    replay only: the merge commit's message; null for live
+ * @property {string|null} mergeMessage    replay only: the merge commit's message, for the CLI output; null for live
  * @property {string|null} [mergeCommit]   replay only: the merge commit's SHA, for the CLI output; the core does not read it
  * @property {string[]} limits             facts the collector could not establish as of asOf
  */
@@ -75,7 +73,7 @@ import { readCodexState, codexReason } from './codex.js';
 
 /**
  * @typedef {object} Verdict
- * @property {string} verdict              'merge', 'hold:owner', 'hold:strong-review', 'fix:ci', 'fix:codex',
+ * @property {string} verdict              'merge', 'hold:owner', 'fix:ci', 'fix:codex',
  *                                         'update:base', 'wait:<what>' or 'blocked:<why>'
  * @property {string|null} lane
  * @property {string} headSha
@@ -131,23 +129,8 @@ function latestRun(runs) {
 }
 
 /**
- * An empty diff, and a path whose bytes are not valid UTF-8. Shared by `evaluate` and `evaluatePaths`.
- * @param {FileChange[]} files
- * @returns {Reason[]}
- */
-function diffReasons(files) {
-  const reasons = [];
-  if (files.length === 0) reasons.push({ verdict: 'blocked:empty-diff', code: 'empty-diff' });
-  for (const f of files) {
-    if (!f.pathBytesOk) reasons.push({ verdict: 'blocked:input', code: 'path-encoding', detail: f.path });
-  }
-  return reasons;
-}
-
-/**
  * The change-set conditions: floor, hold paths, mode, binary, content rules and,
- * with a lane, strong-review routing, the allowlist, the line budget and the own
- * report exemption. Shared by `evaluate` and `evaluatePaths`.
+ * with a lane, the allowlist and the own report exemption.
  * @param {object} manifest
  * @param {object|null} lane       the manifest's lane entry, or null
  * @param {string|null} reportId   the queue item whose own report is exempt, or null
@@ -158,8 +141,6 @@ function diffReasons(files) {
 function changeSetReasons(manifest, lane, reportId, files, contents) {
   const reasons = [];
   const add = (verdict, code, detail) => reasons.push(detail === undefined ? { verdict, code } : { verdict, code, detail });
-  const isQueue = lane !== null && lane.kind === 'queue';
-  let changed = 0;
   for (const f of files) {
     const lower = f.path.toLowerCase();
     if (f.headMode !== null && f.headMode !== '100644') add('hold:owner', 'mode', f.path);
@@ -167,23 +148,16 @@ function changeSetReasons(manifest, lane, reportId, files, contents) {
     if (f.headMode === '100644' && f.headHasNul !== false) add('hold:owner', 'binary', f.path);
     // The item's own report is not a floor path and is exempt from the lane's
     // tier checks. Compared exactly, not case-insensitively.
-    const ownReport = isQueue && typeof reportId === 'string' && reportId !== '' && f.path ===`${REPORT_DIR}/${reportId}.md` &&
+    const ownReport = lane !== null && typeof reportId === 'string' && reportId !== '' && f.path ===`${REPORT_DIR}/${reportId}.md` &&
       (f.status === 'A' || f.status === 'M') && f.headMode === '100644';
     if (!ownReport && FLOOR.some((pattern) => matches(pattern, f.path))) add('hold:owner', 'floor', lower);
     if (manifest.hold_paths.some((pattern) => matches(pattern, f.path))) add('hold:owner', 'hold-path', lower);
-    if (lane !== null && !ownReport) {
-      if (lane.tier.strong_review.some((pattern) => matches(pattern, f.path))) add('hold:strong-review', 'strong-review-path', lower);
-      if (lane.tier.default === 'hold' && !lane.tier.auto.some((pattern) => matches(pattern, f.path))) {
-        add('hold:owner', 'not-in-allowlist', lower);
-      }
+    if (lane !== null && !ownReport && !lane.tier.auto.some((pattern) => matches(pattern, f.path))) {
+      add('hold:owner', 'not-in-allowlist', lower);
     }
     // Content rules apply to every lane and to the own report,
     // and come after the entry's other reasons. They only add reasons.
     for (const reason of evaluateContentRules(manifest, [f], contents)) add(reason.verdict, reason.code, reason.detail);
-    changed += (f.added ?? 0) + (f.deleted ?? 0);
-  }
-  if (lane !== null && lane.max_changed_lines !== null && changed > lane.max_changed_lines) {
-    add('hold:owner', 'too-large', `${changed} > ${lane.max_changed_lines}`);
   }
   return reasons;
 }
@@ -231,51 +205,11 @@ export function evaluate(input) {
   }
   const { manifest } = parsed;
 
-  // A queue-form head counts only when the manifest declares a queue lane.
-  const laneNames = Object.keys(manifest.lanes);
-  const queueName = laneNames.find((name) => manifest.lanes[name].kind === 'queue') ?? null;
+  // The lane: the manifest's queue lane, for a queue-form head only.
   const queueMatch = QUEUE_BRANCH.exec(pr.headRef);
-  const laneReasons = [];
-  let laneName = null;
-  let laneBlocked = false;
-  if (queueMatch !== null && queueName !== null) {
-    laneName = queueName;
-    if (input.callerLane !== null && input.callerLane !== undefined && input.callerLane !== queueName) {
-      laneReasons.push(['blocked:lane', 'lane-conflict', String(input.callerLane)]);
-      laneBlocked = true;
-    }
-  } else if (input.callerLane !== null && input.callerLane !== undefined) {
-    if (Object.hasOwn(manifest.lanes, input.callerLane) && manifest.lanes[input.callerLane].kind === 'caller') {
-      laneName = input.callerLane;
-    } else {
-      laneReasons.push(['blocked:lane', 'unknown-lane', String(input.callerLane)]);
-      laneBlocked = true;
-    }
-  } else if (input.titleLane && queueMatch === null && typeof pr.title === 'string') {
-    // Hook and `merge`: the title only selects among the manifest's own caller lanes.
-    const hits = laneNames.filter((name) => {
-      const prefix = manifest.lanes[name].title_prefix;
-      return manifest.lanes[name].kind === 'caller' && typeof prefix === 'string' && pr.title.startsWith(prefix);
-    });
-    if (hits.length === 1) {
-      laneName = hits[0];
-      const message = input.titleLane.selfMarker === true ? manifest.lanes[laneName].marker : input.titleLane.commitMessage;
-      const lines = typeof message === 'string' ? message.split('\n').map((l) => l.replace(/\r$/, '')) : [];
-      // Replay needs exactly one caller lane marker, so a second one is ambiguous.
-      const markers = laneNames.filter((name) => manifest.lanes[name].kind === 'caller' && lines.includes(manifest.lanes[name].marker));
-      if (markers.length !== 1 || markers[0] !== laneName) laneReasons.push(['hold:owner', 'lane-marker-mismatch', laneName]);
-    }
-  } else if (replay && typeof input.mergeMessage === 'string') {
-    // Replay has no caller: the merge commit's marker line names the lane. A
-    // marker that does not name exactly one caller lane gives no lane.
-    const lines = input.mergeMessage.split('\n');
-    const hits = laneNames.filter((name) => manifest.lanes[name].kind === 'caller' && lines.includes(manifest.lanes[name].marker));
-    if (hits.length === 1) laneName = hits[0];
-  }
-  if (laneBlocked) laneName = null;
+  const laneName = queueMatch === null ? null : Object.keys(manifest.lanes).find((name) => manifest.lanes[name].kind === 'queue') ?? null;
   const lane = laneName === null ? null : manifest.lanes[laneName];
-  const isQueue = lane !== null && lane.kind === 'queue';
-  const reportId = isQueue ? queueMatch[1] : null;
+  const reportId = lane === null ? null : queueMatch[1];
 
   // Freeze.
   if (lane !== null && lane.freeze_while_open) {
@@ -290,18 +224,21 @@ export function evaluate(input) {
     add('hold:owner', 'fork');
   }
   if (!replay && pr.state !== 'open') add('blocked:not-open', 'not-open');
-  for (const reason of diffReasons(input.files)) add(reason.verdict, reason.code, reason.detail);
+  if (input.files.length === 0) add('blocked:empty-diff', 'empty-diff');
+  for (const f of input.files) {
+    if (!f.pathBytesOk) add('blocked:input', 'path-encoding', f.path);
+  }
 
   // Lane and base.
-  for (const [verdict, code, detail] of laneReasons) add(verdict, code, detail);
-  if (laneName === null && !laneBlocked) add('hold:owner', 'no-lane');
-  if (lane !== null) {
+  if (lane === null) {
+    add('hold:owner', 'no-lane');
+  } else {
     if (pr.baseRef !== lane.base) add('hold:owner', 'base-mismatch', `${pr.baseRef} != ${lane.base}`);
     if (!lane.auto_merge) add('hold:owner', 'auto-merge-off');
   }
 
   // Queue item.
-  if (isQueue) {
+  if (lane !== null) {
     if (typeof input.queueItemText !== 'string') {
       add('hold:owner', 'queue-item-missing');
     } else {
@@ -315,24 +252,20 @@ export function evaluate(input) {
   for (const reason of changeSetReasons(manifest, lane, reportId, input.files, input.contents)) add(reason.verdict, reason.code, reason.detail);
 
   // Checks.
-  if (manifest.checks === 'none') {
-    add('hold:owner', 'checks-none');
-  } else {
-    for (const name of manifest.checks) {
-      const runs = (input.checkRuns ?? []).filter((run) => run.name === name && run.app?.slug === ACTIONS_APP_SLUG &&
-        (!replay || timeOf(run.started_at) <= tMs));
-      const run = latestRun(runs);
-      if (run === null) {
-        add('wait:ci', 'check-missing', name);
-        continue;
-      }
-      const completedAt = timeOf(run.completed_at);
-      const done = run.status === 'completed' && (!replay || (!Number.isNaN(completedAt) && completedAt <= tMs));
-      if (!done) add('wait:ci', 'check-running', name);
-      else if (run.conclusion === 'success') continue;
-      else if (run.conclusion === 'failure') add('fix:ci', 'check-failed', name);
-      else add('blocked:check', 'check-conclusion', `${name}=${run.conclusion}`);
+  for (const name of manifest.checks) {
+    const runs = (input.checkRuns ?? []).filter((run) => run.name === name && run.app?.slug === ACTIONS_APP_SLUG &&
+      (!replay || timeOf(run.started_at) <= tMs));
+    const run = latestRun(runs);
+    if (run === null) {
+      add('wait:ci', 'check-missing', name);
+      continue;
     }
+    const completedAt = timeOf(run.completed_at);
+    const done = run.status === 'completed' && (!replay || (!Number.isNaN(completedAt) && completedAt <= tMs));
+    if (!done) add('wait:ci', 'check-running', name);
+    else if (run.conclusion === 'success') continue;
+    else if (run.conclusion === 'failure') add('fix:ci', 'check-failed', name);
+    else add('blocked:check', 'check-conclusion', `${name}=${run.conclusion}`);
   }
 
   // Codex.
@@ -344,7 +277,7 @@ export function evaluate(input) {
     asOf: replay ? input.asOf : null,
   });
   if (codexState.editedAfterAsOf) limits.push('codex-edited-after-merge');
-  const codex = codexReason(codexState, manifest.codex_clean);
+  const codex = codexReason(codexState);
   if (codex !== null) add(codex.verdict, codex.code, codex.detail);
   // Ancestry and mergeability.
   if (!input.baseIsAncestor) add('update:base', 'base-not-ancestor');
@@ -360,13 +293,8 @@ export function evaluate(input) {
     add('hold:owner', 'title-marker');
   }
 
-  // Caps. Each only adds a hold, judged on the winner of the whole uncapped evaluation.
+  // Fix-round cap. It only adds a hold, judged on the winner of the whole uncapped evaluation.
   const winner = sortReasons(reasons)[0]?.verdict;
-  if (lane !== null && typeof lane.max_review_requests === 'number' && winner === 'fix:codex') {
-    const requests = (input.codex.comments ?? []).filter((c) => typeof c.body === 'string' && c.body.trim() === '@codex review' &&
-      (!replay || !(Date.parse(c.created_at) > tMs))).length;
-    if (requests >= lane.max_review_requests) add('hold:owner', 'review-cap', `${requests} >= ${lane.max_review_requests}`);
-  }
   if (lane !== null && typeof lane.max_fix_rounds === 'number' && typeof input.firstParentLog === 'string' &&
       (winner === 'fix:ci' || winner === 'fix:codex')) {
     const fixRounds = input.firstParentLog.split('\n').filter((line) => line.startsWith('Review-fix-round:')).length;
@@ -374,30 +302,4 @@ export function evaluate(input) {
   }
 
   return finish(laneName, manifest, codexState);
-}
-
-/**
- * The change-set conditions of `evaluate` for a change that has no pull request.
- * Nothing else is evaluated, and the result is never `merge`.
- * @param {{manifestText: string|null, lane: string|null, item: string|null, files: FileChange[], contents?: object}} input
- * @returns {{result: string, lane: string|null, reasons: Reason[]} | {usage: string}}
- *          `usage` when `item` is given and the lane is not a queue lane of the manifest
- */
-export function evaluatePaths(input) {
-  const parsed = parseManifest(input.manifestText);
-  if (!parsed.ok) {
-    return { result: 'blocked:manifest', lane: null, reasons: [{ verdict: 'blocked:manifest', code: parsed.code, detail: parsed.errors[0] }] };
-  }
-  const { manifest } = parsed;
-  const reasons = [];
-  let lane = null;
-  if (input.lane !== null) {
-    if (Object.hasOwn(manifest.lanes, input.lane)) lane = manifest.lanes[input.lane];
-    else reasons.push({ verdict: 'blocked:lane', code: 'unknown-lane', detail: input.lane });
-  }
-  if (input.item !== null && lane !== null && lane.kind !== 'queue') return { usage: '--item needs a queue lane' };
-  reasons.push(...diffReasons(input.files));
-  reasons.push(...changeSetReasons(manifest, lane, input.item, input.files, input.contents));
-  const sorted = sortReasons(reasons);
-  return { result: sorted.length > 0 ? sorted[0].verdict : 'clear', lane: lane === null ? null : input.lane, reasons: sorted };
 }

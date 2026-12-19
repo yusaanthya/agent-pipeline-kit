@@ -12,7 +12,6 @@ Run from the kit checkout and replace the repository, PR number, clone path, and
 node src/cli.js evaluate --repo OWNER/REPO --pr 123 --repo-dir /path/to/repo
 node src/cli.js replay --repo OWNER/REPO --pr 122 --repo-dir /path/to/repo
 node src/cli.js backtest --repo OWNER/REPO --repo-dir /path/to/repo --since 2026-11-01 --until 2026-11-08 --base preview
-node src/cli.js check-paths --repo OWNER/REPO --repo-dir /path/to/repo --base main --head 0123456789abcdef0123456789abcdef01234567 --lane nightly
 node src/cli.js merge --repo OWNER/REPO --pr 123 --repo-dir /path/to/repo
 node src/cli.js audit --repo OWNER/REPO --base preview --from 0123456789abcdef0123456789abcdef01234567
 npm test
@@ -25,9 +24,7 @@ npm test
 | `evaluate` | Judges an open pull request and prints the verdict. | [The gate](docs/gate.md#commands) |
 | `replay` | Reconstructs the verdict of one merged pull request. | [The gate](docs/gate.md#commands) |
 | `backtest` | Replays the pull requests merged in a period. | [The gate](docs/gate.md#commands) |
-| `check-paths` | Judges the change-set conditions for a commit that has no pull request. | [The gate](docs/gate.md#commands) |
 | `merge` | Squash-merges a pull request when the verdict is `merge`. | [The gate](docs/gate.md#commands) |
-| `hook` | Blocks an agent's merge tool call unless the verdict is `merge`. | [Install the hook](docs/gate.md#install-the-hook) |
 | `tend` | Says what a run does next for the open queue pull requests. | [Tend and pick a queue](docs/queue.md) |
 | `pick` | Says which queue item a run claims next. | [Tend and pick a queue](docs/queue.md) |
 | `audit` | Reports commits on a base branch that no GitHub merge of a pull request made. | [Audit a base branch](docs/audit.md) |

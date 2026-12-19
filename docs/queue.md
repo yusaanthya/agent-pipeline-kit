@@ -18,7 +18,7 @@ node src/cli.js pick --repo OWNER/REPO --repo-dir /path/to/repo
 | `merge` | `merge` |
 | `fix:ci` or `fix:codex` | `fix` |
 | `update:base` | `update` |
-| a reason `fix-round-cap` or `review-cap` | `mark`, with `note`, the text the run writes when it marks the pull request for the owner |
+| a reason `fix-round-cap` | `mark`, with `note`, the text the run writes when it marks the pull request for the owner |
 | any other `hold:*`, `blocked:*` or `wait:*` | none: the pull request is listed in `skipped` and the next one is evaluated |
 
 When no pull request needs an action, the answer is `{"action": "none", "skipped": [...]}`, so a lane with `auto_merge` false always gives `none`. A reason `collect-failed` is an error, never a skip. `tend` does not decide when a review is requested.

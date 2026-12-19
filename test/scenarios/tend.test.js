@@ -11,7 +11,7 @@ const failing = { checks: [checkRun({ conclusion: 'failure' })] };
 const promotion = { number: 90, state: 'open', head: { ref: 'preview', repo: { full_name: REPO } }, base: { ref: 'main' }, created_at: '2026-11-01T00:00:00Z' };
 const manifestWith = (lane) => JSON.stringify({
   schema: 1, kit: 'a'.repeat(40), checks: ['check'], codex_clean: 'no_blocking', hold_paths: [],
-  lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'auto', strong_review: [] }, max_changed_lines: null, marker: 'Auto-Merged-By: test-runner', ...lane } },
+  lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'hold', auto: ['**'] }, marker: 'Auto-Merged-By: test-runner', ...lane } },
 });
 // Every private ref a collector fetched was deleted: three per collector run.
 const refsDeleted = (world, runs) => {
@@ -125,10 +125,10 @@ test('tend: evaluating a later pull request fails after one was skipped / error,
   refsDeleted(world, 3);
 });
 
-test('tend: the manifest has no queue lane, or is not valid JSON / error, exit 1', async () => {
+test('tend: the manifest lane is not a queue lane, or the manifest is not valid JSON / error, exit 1', async () => {
   const caller = JSON.parse(manifestWith({}));
   caller.lanes.runner.kind = 'caller';
-  for (const [text, error] of [[JSON.stringify(caller), 'no-queue-lane'], ['{not json', 'manifest-json']]) {
+  for (const [text, error] of [[JSON.stringify(caller), 'manifest-invalid'], ['{not json', 'manifest-json']]) {
     const { code, result } = await tend([listedPull(3, 'a')], { blobs: { [trustManifestKey]: text } });
     assert.equal(code, 1);
     assert.equal(result.error, error);

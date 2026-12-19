@@ -29,7 +29,7 @@ test('docs: every relative link leads to a file that exists and to a heading it 
 
 test('docs: the README command table names exactly the commands the CLI accepts', () => {
   const accepted = Object.keys(COMMANDS);
-  assert.ok(accepted.length >= 9);
+  assert.ok(accepted.length >= 7);
   assert.deepEqual([...tableCommands(files['README.md'])].sort(), [...accepted].sort());
 });
 
