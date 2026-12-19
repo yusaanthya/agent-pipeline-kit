@@ -358,28 +358,3 @@ test('max_open: zero, negative, fractional, a string or null is rejected', () =>
     assert.match(result.errors.join('\n'), /max_open/);
   }
 });
-
-test('max_batch: an integer from 1 to 64 on the queue lane is accepted and kept', () => {
-  for (const n of [1, 4, 64]) {
-    const m = valid();
-    m.lanes.runner.max_batch = n;
-    const result = parseObject(m);
-    assert.equal(result.ok, true, String(n));
-    assert.equal(result.manifest.lanes.runner.max_batch, n);
-  }
-});
-
-test('max_batch: zero, negative, fractional, over 64, a string or null is rejected, and so is a caller lane that sets it', () => {
-  for (const value of [0, -1, 1.5, 65, '3', null]) {
-    const m = valid();
-    m.lanes.runner.max_batch = value;
-    const result = parseObject(m);
-    assert.equal(result.ok, false, JSON.stringify(value));
-    assert.match(result.errors.join('\n'), /max_batch/);
-  }
-  const m = valid();
-  m.lanes.nightly.max_batch = 4;
-  const result = parseObject(m);
-  assert.equal(result.ok, false);
-  assert.match(result.errors.join('\n'), /nightly\.max_batch: allowed only on a queue lane/);
-});

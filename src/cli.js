@@ -1,17 +1,16 @@
 #!/usr/bin/env node
-// agent-pipeline-gate: evaluate | replay | backtest | check-paths | hook | merge | tend | batch | pick | audit.
+// agent-pipeline-gate: evaluate | replay | backtest | check-paths | hook | merge | tend | pick | audit.
 import { readFile as fsReadFile, realpath } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildBatch, collect as realCollect, collectAudit, collectPaths, collectPick, collectTend } from './collect/collect.js';
+import { collect as realCollect, collectAudit, collectPaths, collectPick, collectTend } from './collect/collect.js';
 import { makeGithub } from './collect/github.js';
 import { isRefName } from './collect/git.js';
 import { run as realRun } from './collect/proc.js';
 import { auditBase } from './core/audit.js';
 import { parseManifest } from './core/manifest.js';
 import { pick } from './core/pick.js';
-import { batchTrailer, failedBatches, planBatch } from './core/batch.js';
-import { tendLane, tendPulls, tendStep } from './core/tend.js';
+import { tendPulls, tendStep } from './core/tend.js';
 import { evaluate, evaluatePaths } from './core/verdict.js';
 
 const USAGE = [
@@ -22,7 +21,6 @@ const USAGE = [
   '       agent-pipeline-gate hook --repo-dir DIR   (PreToolUse tool-call JSON on stdin)',
   '       agent-pipeline-gate merge --repo OWNER/NAME --pr N --repo-dir DIR',
   '       agent-pipeline-gate tend --repo OWNER/NAME --repo-dir DIR',
-  '       agent-pipeline-gate batch --repo OWNER/NAME --repo-dir DIR',
   '       agent-pipeline-gate pick --repo OWNER/NAME --repo-dir DIR',
   '       agent-pipeline-gate audit --repo OWNER/NAME --base BRANCH --from SHA',
 ];
@@ -35,7 +33,6 @@ export const COMMANDS = {
   hook: { required: ['repo-dir'], optional: [] },
   merge: { required: ['repo', 'pr', 'repo-dir'], optional: [] },
   tend: { required: ['repo', 'repo-dir'], optional: [] },
-  batch: { required: ['repo', 'repo-dir'], optional: [] },
   pick: { required: ['repo', 'repo-dir'], optional: [] },
   audit: { required: ['repo', 'base', 'from'], optional: [] },
 };
@@ -252,11 +249,8 @@ async function runHook(opts, io) {
     const { method, expectedHeadSha, commitMessage } = result.merge;
     if (t.expectedHeadSha !== expectedHeadSha) return blockMerge(io, `expectedHeadSha must be ${expectedHeadSha}`);
     if (t.merge_method !== method) return blockMerge(io, `merge_method must be ${method}`);
-    const lines = typeof t.commit_message === 'string' ? t.commit_message.split('\n').map((l) => l.replace(/\r$/, '')) : [];
-    if (!lines.includes(commitMessage)) return blockMerge(io, `commit_message must contain the line: ${commitMessage}`);
-    // A merge on batch evidence names the batch, so that the next evaluation and replay find it.
-    if (result.merge.batch !== undefined && !lines.includes(batchTrailer(result.merge.batch))) {
-      return blockMerge(io, `commit_message must contain the line: ${batchTrailer(result.merge.batch)}`);
+    if (typeof t.commit_message !== 'string' || !t.commit_message.split('\n').map((l) => l.replace(/\r$/, '')).includes(commitMessage)) {
+      return blockMerge(io, `commit_message must contain the line: ${commitMessage}`);
     }
     return 0;
   } catch (error) {
@@ -284,12 +278,11 @@ async function runMerge(opts, io, kit) {
   if (result.verdict !== 'merge') return refuse();
   const pinned = parseManifest(input.manifestText).manifest.kit;
   if (kit !== pinned) return refuse({ reason: 'kit-mismatch', detail: `the kit checkout is ${kit}, the manifest pins ${pinned}` });
-  const { method, expectedHeadSha, commitMessage, batch } = result.merge;
+  const { method, expectedHeadSha, commitMessage } = result.merge;
   let response;
   try {
     response = await makeGithub(io.run).mergePull(opts.repo, Number(opts.pr), {
-      method, sha: expectedHeadSha, title: `${input.pr.title} (#${Number(opts.pr)})`,
-      message: batch === undefined ? commitMessage : `${commitMessage}\n${batchTrailer(batch)}`,
+      method, sha: expectedHeadSha, title: `${input.pr.title} (#${Number(opts.pr)})`, message: commitMessage,
     });
   } catch (error) {
     return refuse({ reason: 'merge-failed', detail: String(error?.message ?? error) });
@@ -307,74 +300,32 @@ const queueError = (io, kit, error, detail) => {
   return 1;
 };
 
-// Evaluates the open queue-lane pull requests oldest first, as `evaluate` does, until
-// `tendLane` can decide what the run does for the lane. Writes nothing.
-async function tendDecision(opts, io, kit) {
+// Evaluates the open queue-lane pull requests oldest first, as `evaluate` does, and
+// answers with the first one whose verdict asks for a changing action. Writes nothing.
+async function runTend(opts, io, kit) {
   let listed;
   try {
     listed = await collectTend({ repo: opts.repo, repoDir: opts['repo-dir'] }, { run: io.run });
   } catch (error) {
-    return { code: queueError(io, kit, 'collect-failed', String(error?.message ?? error)) };
+    return queueError(io, kit, 'collect-failed', String(error?.message ?? error));
   }
   const queue = tendPulls(listed.manifestText, opts.repo, listed.pulls);
-  if (!queue.ok) return { code: queueError(io, kit, queue.error, queue.detail) };
-  const entries = [];
+  if (!queue.ok) return queueError(io, kit, queue.error, queue.detail);
+  const skipped = [];
   for (const number of queue.pulls) {
-    const { result, input } = await gate({ repo: opts.repo, prNumber: number, repoDir: opts['repo-dir'], callerLane: null, replay: false, manifestFile: null }, io);
+    const { result } = await gate({ repo: opts.repo, prNumber: number, repoDir: opts['repo-dir'], callerLane: null, replay: false, manifestFile: null }, io);
     const step = tendStep(result);
-    if (step.error !== undefined) return { code: queueError(io, kit, step.error, `pull request #${number}: ${step.detail}`) };
-    entries.push({ pr: number, headSha: result.headSha, verdict: result, step, input });
-    const early = tendLane(entries, false);
-    if (early !== null) return { decision: early, entries, manifestText: listed.manifestText, lane: queue.lane };
-  }
-  return { decision: tendLane(entries, true), entries, manifestText: listed.manifestText, lane: queue.lane };
-}
-
-// What the run does for the queue lane: act on one pull request, ask for a batch test, or nothing.
-async function runTend(opts, io, kit) {
-  const tended = await tendDecision(opts, io, kit);
-  if (tended.code !== undefined) return tended.code;
-  const { decision } = tended;
-  if (decision.kind === 'act') {
-    const { pr, verdict, step } = decision.entry;
+    if (step.error !== undefined) return queueError(io, kit, step.error, `pull request #${number}: ${step.detail}`);
+    if (step.action === 'skip') {
+      skipped.push({ pr: number, verdict: result.verdict, reasons: result.reasons });
+      continue;
+    }
     const note = step.note === undefined ? {} : { note: step.note };
-    io.out(JSON.stringify({ action: step.action, pr, headSha: verdict.headSha, verdict: verdict.verdict, reasons: verdict.reasons, ...note, skipped: decision.skipped, kit }));
-  } else if (decision.kind === 'batch') {
-    io.out(JSON.stringify({ action: 'batch', pulls: decision.pulls, skipped: decision.skipped, kit }));
-  } else {
-    io.out(JSON.stringify({ action: 'none', skipped: decision.skipped, kit }));
+    io.out(JSON.stringify({ action: step.action, pr: number, headSha: result.headSha, verdict: result.verdict, reasons: result.reasons, ...note, skipped, kit }));
+    return 0;
   }
+  io.out(JSON.stringify({ action: 'none', skipped, kit }));
   return 0;
-}
-
-// Builds and pushes the batch test `tend` asks for, when this kit checkout is the
-// commit the manifest pins. One push, no retry; any other case writes nothing.
-async function runBatch(opts, io, kit) {
-  const tended = await tendDecision(opts, io, kit);
-  if (tended.code !== undefined) return tended.code;
-  const refuse = (reason, extra = {}) => {
-    io.out(JSON.stringify({ created: false, reason, ...extra, kit }));
-    return 1;
-  };
-  const { decision, entries } = tended;
-  if (decision.kind === 'act') return refuse('tend-first', { detail: `tend asks to ${decision.entry.step.action} pull request #${decision.entry.pr}` });
-  if (decision.kind !== 'batch') return refuse('nothing-to-test');
-  const manifest = parseManifest(tended.manifestText).manifest;
-  if (kit !== manifest.kit) return refuse('kit-mismatch', { detail: `the kit checkout is ${kit}, the manifest pins ${manifest.kit}` });
-  const lane = manifest.lanes[tended.lane];
-  const wanting = entries.filter((e) => decision.pulls.some((p) => p.pr === e.pr));
-  const baseSha = wanting[0].input.baseSha;
-  if (wanting.some((e) => e.input.baseSha !== baseSha)) return refuse('base-moved');
-  const plan = planBatch(decision.pulls, failedBatches(wanting[0].input.batch, manifest.checks), lane.max_batch);
-  if (plan.length === 0) return refuse('nothing-to-test');
-  let built;
-  try {
-    built = await buildBatch({ repo: opts.repo, repoDir: opts['repo-dir'], base: lane.base, baseSha, pulls: plan }, { run: io.run });
-  } catch (error) {
-    return refuse('batch-failed', { detail: String(error?.message ?? error) });
-  }
-  io.out(JSON.stringify({ ...built, kit }));
-  return built.created ? 0 : 1;
 }
 
 // Whether a run may claim, and which queue item. Writes nothing.
@@ -441,7 +392,6 @@ export async function main(argv, overrides = {}) {
   if (parsed.command === 'backtest') return runBacktest(parsed.opts, io, kit);
   if (parsed.command === 'merge') return runMerge(parsed.opts, io, kit);
   if (parsed.command === 'tend') return runTend(parsed.opts, io, kit);
-  if (parsed.command === 'batch') return runBatch(parsed.opts, io, kit);
   if (parsed.command === 'pick') return runPick(parsed.opts, io, kit);
   if (parsed.command === 'audit') return runAudit(parsed.opts, io, kit);
   return runOne(parsed.command, parsed.opts, io, kit);

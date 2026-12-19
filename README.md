@@ -1,6 +1,6 @@
 # agent-pipeline-kit
 
-A command-line tool for coding-agent pipelines on GitHub: a merge gate, and the queue steps of an unattended run. It evaluates a pull request against repository policy, GitHub Actions checks, and Codex review evidence for the PR head, tends the open queue pull requests, tests several of them against the base in one batch, and picks the next queue item. Use it before a merge, in each run of a queue, or to audit merged pull requests.
+A command-line tool for coding-agent pipelines on GitHub: a merge gate, and the queue steps of an unattended run. It evaluates a pull request against repository policy, GitHub Actions checks, and Codex review evidence for the PR head, tends the open queue pull requests, and picks the next queue item. Use it before a merge, in each run of a queue, or to audit merged pull requests.
 
 ## Run the gate
 
@@ -14,7 +14,6 @@ node src/cli.js replay --repo OWNER/REPO --pr 122 --repo-dir /path/to/repo
 node src/cli.js backtest --repo OWNER/REPO --repo-dir /path/to/repo --since 2026-11-01 --until 2026-11-08 --base preview
 node src/cli.js check-paths --repo OWNER/REPO --repo-dir /path/to/repo --base main --head 0123456789abcdef0123456789abcdef01234567 --lane nightly
 node src/cli.js merge --repo OWNER/REPO --pr 123 --repo-dir /path/to/repo
-node src/cli.js batch --repo OWNER/REPO --repo-dir /path/to/repo
 node src/cli.js audit --repo OWNER/REPO --base preview --from 0123456789abcdef0123456789abcdef01234567
 npm test
 ```
@@ -31,7 +30,6 @@ npm test
 | `hook` | Blocks an agent's merge tool call unless the verdict is `merge`. | [Install the hook](docs/gate.md#install-the-hook) |
 | `tend` | Says what a run does next for the open queue pull requests. | [Tend and pick a queue](docs/queue.md) |
 | `pick` | Says which queue item a run claims next. | [Tend and pick a queue](docs/queue.md) |
-| `batch` | Pushes one branch that tests several queue pull requests against the base. | [Batch tests](docs/batch.md) |
 | `audit` | Reports commits on a base branch that no GitHub merge of a pull request made. | [Audit a base branch](docs/audit.md) |
 
 The manifest and its policy are in [Configure policy](docs/gate.md#configure-policy), how to read a verdict in [Interpret results and adopt the gate](docs/gate.md#interpret-results-and-adopt-the-gate), what the kit does and does not protect against in the [threat model](docs/threat-model.md), and where the consumer repositories are moving in the [migration target](docs/migration.md).

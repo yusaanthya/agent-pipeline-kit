@@ -57,7 +57,7 @@ flowchart TD
   desk -.->|"anomalies and to-do lists"| o
 ```
 
-**Pull request states in the target workflow.** These transitions describe actions taken by the caller and owner. The diagram omits `update:base`, `blocked:*` and the batch verdicts of [Batch tests](batch.md#batch-tests).
+**Pull request states in the target workflow.** These transitions describe actions taken by the caller and owner. The diagram omits `update:base` and `blocked:*`.
 
 ```mermaid
 stateDiagram-v2

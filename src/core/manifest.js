@@ -1,6 +1,5 @@
 // Manifest, schema version 1. Any invalid manifest is
 // `blocked:manifest`. Unknown keys are invalid at every level.
-import { BATCH_MAX_STEPS } from './constants.js';
 import { validatePattern } from './glob.js';
 import { validateLinePattern } from './content.js';
 
@@ -102,7 +101,7 @@ function checkLane(name, lane, errors) {
     errors.push(`${where}: must be an object`);
     return;
   }
-  checkKeys(lane, ['kind', 'base', 'auto_merge', 'tier', 'max_changed_lines', 'marker'], ['freeze_while_open', 'title_prefix', 'max_review_requests', 'max_fix_rounds', 'max_open', 'max_batch'], where, errors);
+  checkKeys(lane, ['kind', 'base', 'auto_merge', 'tier', 'max_changed_lines', 'marker'], ['freeze_while_open', 'title_prefix', 'max_review_requests', 'max_fix_rounds', 'max_open'], where, errors);
   if (Object.hasOwn(lane, 'kind') && lane.kind !== 'queue' && lane.kind !== 'caller') {
     errors.push(`${where}.kind: must be "queue" or "caller"`);
   }
@@ -153,11 +152,6 @@ function checkLane(name, lane, errors) {
   if (Object.hasOwn(lane, 'max_open')) {
     const n = lane.max_open;
     if (!(Number.isSafeInteger(n) && n > 0)) errors.push(`${where}.max_open: must be a positive integer`);
-  }
-  if (Object.hasOwn(lane, 'max_batch')) {
-    const n = lane.max_batch;
-    if (lane.kind !== 'queue') errors.push(`${where}.max_batch: allowed only on a queue lane`);
-    if (!(Number.isSafeInteger(n) && n > 0 && n <= BATCH_MAX_STEPS)) errors.push(`${where}.max_batch: must be an integer from 1 to ${BATCH_MAX_STEPS}`);
   }
   if (Object.hasOwn(lane, 'freeze_while_open')) {
     const freeze = lane.freeze_while_open;

@@ -1,9 +1,9 @@
 // The verdict function.
 // Pure: no I/O, no clock, no randomness, no environment reads. It never
 // mutates its input.
-import { FLOOR, QUEUE_BRANCH, REPORT_DIR, VERDICT_ORDER } from './constants.js';
-import { batchEvidence, landedReason } from './batch.js';
-import { checkState, timeOf } from './checks.js';
+import {
+  ACTIONS_APP_SLUG, FLOOR, QUEUE_BRANCH, REPORT_DIR, VERDICT_ORDER,
+} from './constants.js';
 import { matches } from './glob.js';
 import { evaluateContentRules } from './content.js';
 import { parseManifest } from './manifest.js';
@@ -19,10 +19,9 @@ import { readCodexState, codexReason } from './codex.js';
  * @property {{commitMessage: string|null, selfMarker?: boolean}|null} [titleLane]  select the caller lane by title prefix; commitMessage is the hook's merge call message; `selfMarker` (the `merge` command) stands for a message that is exactly the selected lane's marker
  * @property {string|null} asOf            ISO 8601 UTC merge time for replay; null for live
  * @property {PullFacts} pr
- * @property {FileChange[]} files          merge-base..head, from git; on batch evidence the batch's `change` is judged as well
+ * @property {FileChange[]} files          merge-base..head, from git
  * @property {string} baseSha              live: tip of pr.baseRef; replay: first parent of the merge commit
  * @property {boolean} baseIsAncestor
- * @property {import('./batch.js').BatchFacts|null} [batch] read only for a queue lane that sets max_batch
  * @property {string|null} [queueItemText] present only when headRef matches QUEUE_BRANCH; null if the file is absent at baseSha; the core reads it only when the lane is the queue lane
  * @property {Record<string, {base: ContentSide, head: ContentSide}>} [contents]
  *           keyed by the diff path; present exactly for the paths contentTargets(manifest, files) returns
@@ -77,13 +76,12 @@ import { readCodexState, codexReason } from './codex.js';
 /**
  * @typedef {object} Verdict
  * @property {string} verdict              'merge', 'hold:owner', 'hold:strong-review', 'fix:ci', 'fix:codex',
- *                                         'update:base', 'test:batch', 'wait:<what>' or 'blocked:<why>'
+ *                                         'update:base', 'wait:<what>' or 'blocked:<why>'
  * @property {string|null} lane
  * @property {string} headSha
  * @property {Reason[]} reasons            every failed condition, sorted by VERDICT_ORDER, stable within a class
- * @property {{method: 'squash', expectedHeadSha: string, commitMessage: string, batch?: string}|null} merge
- *                                         non-null only when verdict is 'merge'; `batch` is the batch test commit
- *                                         that stands for the base, present only when the head does not contain it
+ * @property {{method: 'squash', expectedHeadSha: string, commitMessage: string}|null} merge
+ *                                         non-null only when verdict is 'merge'
  * @property {{state: string, code: string|null}} codex
  * @property {string[]} limits             input.limits plus the core's own (for example 'codex-edited-after-merge')
  */
@@ -91,7 +89,7 @@ import { readCodexState, codexReason } from './codex.js';
 const rank = (verdict) => {
   let cls = verdict;
   if (verdict.startsWith('blocked:')) cls = 'blocked';
-  else if (verdict.startsWith('wait:') && verdict !== 'wait:halt' && verdict !== 'wait:freeze' && verdict !== 'wait:batch') cls = 'wait';
+  else if (verdict.startsWith('wait:') && verdict !== 'wait:halt' && verdict !== 'wait:freeze') cls = 'wait';
   const index = VERDICT_ORDER.indexOf(cls);
   if (index === -1) throw new Error(`verdict outside the precedence list: ${verdict}`);
   return index;
@@ -102,6 +100,8 @@ const sortReasons = (reasons) => reasons
   .map((reason, index) => ({ reason, index, rank: rank(reason.verdict) }))
   .sort((a, b) => a.rank - b.rank || a.index - b.index)
   .map((entry) => entry.reason);
+
+const timeOf = (value) => (value === null || value === undefined ? NaN : Date.parse(value));
 
 // Whether an issue or pull request was open at `tMs`; null means live, where
 // every listed item counts. An unreadable timestamp counts as open: it can
@@ -114,6 +114,20 @@ function openAt(item, tMs) {
   const closed = timeOf(item.closedAt);
   if (Number.isNaN(closed)) return true;
   return closed > tMs;
+}
+
+// The latest run by start time, then by id.
+function latestRun(runs) {
+  let best = null;
+  for (const run of runs) {
+    if (best === null) { best = run; continue; }
+    const a = timeOf(run.started_at);
+    const b = timeOf(best.started_at);
+    const aKey = Number.isNaN(a) ? -Infinity : a;
+    const bKey = Number.isNaN(b) ? -Infinity : b;
+    if (aKey > bKey || (aKey === bKey && run.id > best.id)) best = run;
+  }
+  return best;
 }
 
 /**
@@ -188,7 +202,6 @@ export function evaluate(input) {
   const reasons = [];
   const add = (verdict, code, detail) => reasons.push(detail === undefined ? { verdict, code } : { verdict, code, detail });
 
-  let batchCommit = null;
   const finish = (lane, manifest, codexState) => {
     const sorted = sortReasons(reasons);
     const verdict = sorted.length > 0 ? sorted[0].verdict : 'merge';
@@ -198,7 +211,7 @@ export function evaluate(input) {
       headSha: pr.headSha,
       reasons: sorted,
       merge: verdict === 'merge'
-        ? { method: 'squash', expectedHeadSha: pr.headSha, commitMessage: manifest.lanes[lane].marker, ...(batchCommit === null ? {} : { batch: batchCommit }) }
+        ? { method: 'squash', expectedHeadSha: pr.headSha, commitMessage: manifest.lanes[lane].marker }
         : null,
       codex: codexState ? { state: codexState.state, code: codexState.code } : { state: 'not-evaluated', code: null },
       limits,
@@ -277,8 +290,7 @@ export function evaluate(input) {
     add('hold:owner', 'fork');
   }
   if (!replay && pr.state !== 'open') add('blocked:not-open', 'not-open');
-  const own = diffReasons(input.files);
-  for (const reason of own) add(reason.verdict, reason.code, reason.detail);
+  for (const reason of diffReasons(input.files)) add(reason.verdict, reason.code, reason.detail);
 
   // Lane and base.
   for (const [verdict, code, detail] of laneReasons) add(verdict, code, detail);
@@ -300,20 +312,26 @@ export function evaluate(input) {
   }
 
   // Change set.
-  const ownChange = changeSetReasons(manifest, lane, reportId, input.files, input.contents);
-  for (const reason of ownChange) add(reason.verdict, reason.code, reason.detail);
-  own.push(...ownChange);
+  for (const reason of changeSetReasons(manifest, lane, reportId, input.files, input.contents)) add(reason.verdict, reason.code, reason.detail);
 
   // Checks.
   if (manifest.checks === 'none') {
     add('hold:owner', 'checks-none');
   } else {
     for (const name of manifest.checks) {
-      const check = checkState(input.checkRuns, name, tMs);
-      if (check.state === 'missing') add('wait:ci', 'check-missing', name);
-      else if (check.state === 'running') add('wait:ci', 'check-running', name);
-      else if (check.state === 'failure') add('fix:ci', 'check-failed', name);
-      else if (check.state === 'other') add('blocked:check', 'check-conclusion', `${name}=${check.conclusion}`);
+      const runs = (input.checkRuns ?? []).filter((run) => run.name === name && run.app?.slug === ACTIONS_APP_SLUG &&
+        (!replay || timeOf(run.started_at) <= tMs));
+      const run = latestRun(runs);
+      if (run === null) {
+        add('wait:ci', 'check-missing', name);
+        continue;
+      }
+      const completedAt = timeOf(run.completed_at);
+      const done = run.status === 'completed' && (!replay || (!Number.isNaN(completedAt) && completedAt <= tMs));
+      if (!done) add('wait:ci', 'check-running', name);
+      else if (run.conclusion === 'success') continue;
+      else if (run.conclusion === 'failure') add('fix:ci', 'check-failed', name);
+      else add('blocked:check', 'check-conclusion', `${name}=${run.conclusion}`);
     }
   }
 
@@ -328,40 +346,8 @@ export function evaluate(input) {
   if (codexState.editedAfterAsOf) limits.push('codex-edited-after-merge');
   const codex = codexReason(codexState, manifest.codex_clean);
   if (codex !== null) add(codex.verdict, codex.code, codex.detail);
-  // Ancestry and mergeability. On a queue lane with `max_batch`, a head that does
-  // not contain the base tip but merges cleanly needs a batch test, not an update.
-  const batching = isQueue && typeof lane.max_batch === 'number';
-  if (!input.baseIsAncestor) {
-    if (!batching || (!replay && pr.mergeable === false)) {
-      add('update:base', 'base-not-ancestor');
-    } else {
-      const evidence = batchEvidence({ batch: input.batch, headSha: pr.headSha, checks: manifest.checks, tMs, replay });
-      if (evidence.reason === null) {
-        batchCommit = evidence.commit;
-        // The files above are merge-base..head, but what lands is the head's step in the
-        // batch: the same conditions are judged on that change, so that an edit the merge
-        // carried to another path or another section is held like any other.
-        const { change } = evidence;
-        if (change === null || typeof change !== 'object' || !Array.isArray(change.files)) {
-          add('blocked:batch', 'batch-change-missing', evidence.commit);
-        } else {
-          const same = (a, b) => a.verdict === b.verdict && a.code === b.code && a.detail === b.detail;
-          const landing = [...diffReasons(change.files), ...changeSetReasons(manifest, lane, reportId, change.files, change.contents)];
-          for (const reason of landing) {
-            if (own.some((o) => same(o, reason))) continue;
-            const what = reason.detail === undefined ? reason.code : `${reason.code} ${reason.detail}`;
-            add(reason.verdict, 'batch-step-rule', `${what} on ${evidence.commit}`);
-          }
-        }
-      } else {
-        add(evidence.reason.verdict, evidence.reason.code, evidence.reason.detail);
-      }
-    }
-  }
-  if (batching && !replay) {
-    const landed = landedReason(input.batch);
-    if (landed !== null) add(landed.verdict, landed.code, landed.detail);
-  }
+  // Ancestry and mergeability.
+  if (!input.baseIsAncestor) add('update:base', 'base-not-ancestor');
   if (!replay) {
     if (pr.mergeable === false && input.baseIsAncestor) add('blocked:not-mergeable', 'not-mergeable');
     else if (pr.mergeable !== true && pr.mergeable !== false) add('wait:mergeable', 'mergeable-unknown');

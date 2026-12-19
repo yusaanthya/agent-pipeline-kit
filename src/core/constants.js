@@ -72,19 +72,8 @@ export const QUEUE_BRANCH = /^claude\/item-([a-z0-9][a-z0-9-]*)$/;
 export const QUEUE_DIR = '.agent-line/queue';
 export const REPORT_DIR = '.agent-line/reports';
 
-// A batch test branch: `claude/batch-<base tip SHA>-<n>`. It never matches QUEUE_BRANCH.
-export const BATCH_BRANCH = /^claude\/batch-([0-9a-f]{40})-([1-9]\d*)$/;
-export const BATCH_BRANCH_PREFIX = 'claude/batch-';
-// The line of a batch test commit's message that names the base tip it was built on.
-export const BATCH_BASE_LINE = /^Batch-Base: ([0-9a-f]{40})$/;
-// The line `merge` adds to a squash commit that was merged on batch evidence.
-export const BATCH_TRAILER = 'Batch-Tested: ';
-// The most merge steps read from a batch test commit.
-export const BATCH_MAX_STEPS = 64;
-
 // Verdict precedence. The first match wins. `blocked` stands for every `blocked:*`
-// verdict and `wait` for `wait:ci`, `wait:codex` and `wait:mergeable`. `wait:batch`
-// ranks below the fixes, so that a pull request with its own failure is fixed first.
+// verdict and `wait` for `wait:ci`, `wait:codex` and `wait:mergeable`.
 export const VERDICT_ORDER = Object.freeze([
   'wait:halt',
   'wait:freeze',
@@ -95,7 +84,5 @@ export const VERDICT_ORDER = Object.freeze([
   'fix:ci',
   'fix:codex',
   'update:base',
-  'wait:batch',
-  'test:batch',
   'merge',
 ]);
