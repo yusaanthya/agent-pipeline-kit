@@ -9,8 +9,11 @@ const SHA = /^[0-9a-f]{40}$/;
 
 /**
  * @typedef {{commit: string, valid: false, why: string} |
- *   {commit: string, valid: true, baseSha: string, baseTree: string, heads: string[], trees: string[], checkRuns: object[]}} Batch
+ *   {commit: string, valid: true, baseSha: string, baseTree: string, heads: string[], trees: string[], checkRuns: object[],
+ *    change?: {files: import('./verdict.js').FileChange[], contents?: object}}} Batch
  *   A valid batch merged `heads` into `baseSha` in order; `trees[i]` is the tree after `heads[i]`.
+ *   `change` is what the step of the evaluated pull request's head changed, from the tree before
+ *   that step to the tree after it; present on a batch that holds that head.
  *
  * @typedef {object} BatchFacts
  * @property {string} baseTree       the tree of GateInput.baseSha
@@ -72,8 +75,9 @@ const STRENGTH = ['tested', 'pending', 'failed-alone', 'other', 'order', 'failed
  * A batch counts for the head when the base now holds exactly what the batch held
  * before that head: the batch base for its first head, else the tree after the head before it.
  * @param {{batch: BatchFacts|null|undefined, headSha: string, checks: 'none'|string[], tMs: number|null, replay: boolean}} facts
- * @returns {{reason: null, commit: string} | {reason: import('./verdict.js').Reason, commit: null}}
- *          `commit` is the batch that stands as the evidence when there is no reason
+ * @returns {{reason: null, commit: string, change: object|null} | {reason: import('./verdict.js').Reason, commit: null}}
+ *          `commit` is the batch that stands as the evidence when there is no reason, and
+ *          `change` is what the head's step in it changed, or null when the batch does not say
  */
 export function batchEvidence({ batch, headSha, checks, tMs, replay }) {
   const needed = { reason: { verdict: 'test:batch', code: 'batch-needed' }, commit: null };
@@ -103,7 +107,7 @@ export function batchEvidence({ batch, headSha, checks, tMs, replay }) {
   if (kind === 'tested') {
     // Replay: the merge must have produced the tree the batch held after this head.
     if (replay && batch.mergedTree !== b.trees[i]) return reason('blocked:batch', 'batch-tree-mismatch', b.commit);
-    return { reason: null, commit: b.commit };
+    return { reason: null, commit: b.commit, change: b.change ?? null };
   }
   if (kind === 'pending') return reason('wait:batch', 'batch-pending', b.commit);
   if (kind === 'order') return reason('wait:batch', 'batch-order', b.commit);

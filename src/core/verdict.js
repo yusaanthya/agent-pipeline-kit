@@ -19,7 +19,7 @@ import { readCodexState, codexReason } from './codex.js';
  * @property {{commitMessage: string|null, selfMarker?: boolean}|null} [titleLane]  select the caller lane by title prefix; commitMessage is the hook's merge call message; `selfMarker` (the `merge` command) stands for a message that is exactly the selected lane's marker
  * @property {string|null} asOf            ISO 8601 UTC merge time for replay; null for live
  * @property {PullFacts} pr
- * @property {FileChange[]} files          merge-base..head, from git
+ * @property {FileChange[]} files          merge-base..head, from git; on batch evidence the batch's `change` is judged as well
  * @property {string} baseSha              live: tip of pr.baseRef; replay: first parent of the merge commit
  * @property {boolean} baseIsAncestor
  * @property {import('./batch.js').BatchFacts|null} [batch] read only for a queue lane that sets max_batch
@@ -277,7 +277,8 @@ export function evaluate(input) {
     add('hold:owner', 'fork');
   }
   if (!replay && pr.state !== 'open') add('blocked:not-open', 'not-open');
-  for (const reason of diffReasons(input.files)) add(reason.verdict, reason.code, reason.detail);
+  const own = diffReasons(input.files);
+  for (const reason of own) add(reason.verdict, reason.code, reason.detail);
 
   // Lane and base.
   for (const [verdict, code, detail] of laneReasons) add(verdict, code, detail);
@@ -299,7 +300,9 @@ export function evaluate(input) {
   }
 
   // Change set.
-  for (const reason of changeSetReasons(manifest, lane, reportId, input.files, input.contents)) add(reason.verdict, reason.code, reason.detail);
+  const ownChange = changeSetReasons(manifest, lane, reportId, input.files, input.contents);
+  for (const reason of ownChange) add(reason.verdict, reason.code, reason.detail);
+  own.push(...ownChange);
 
   // Checks.
   if (manifest.checks === 'none') {
@@ -333,8 +336,26 @@ export function evaluate(input) {
       add('update:base', 'base-not-ancestor');
     } else {
       const evidence = batchEvidence({ batch: input.batch, headSha: pr.headSha, checks: manifest.checks, tMs, replay });
-      if (evidence.reason === null) batchCommit = evidence.commit;
-      else add(evidence.reason.verdict, evidence.reason.code, evidence.reason.detail);
+      if (evidence.reason === null) {
+        batchCommit = evidence.commit;
+        // The files above are merge-base..head, but what lands is the head's step in the
+        // batch: the same conditions are judged on that change, so that an edit the merge
+        // carried to another path or another section is held like any other.
+        const { change } = evidence;
+        if (change === null || typeof change !== 'object' || !Array.isArray(change.files)) {
+          add('blocked:batch', 'batch-change-missing', evidence.commit);
+        } else {
+          const same = (a, b) => a.verdict === b.verdict && a.code === b.code && a.detail === b.detail;
+          const landing = [...diffReasons(change.files), ...changeSetReasons(manifest, lane, reportId, change.files, change.contents)];
+          for (const reason of landing) {
+            if (own.some((o) => same(o, reason))) continue;
+            const what = reason.detail === undefined ? reason.code : `${reason.code} ${reason.detail}`;
+            add(reason.verdict, 'batch-step-rule', `${what} on ${evidence.commit}`);
+          }
+        }
+      } else {
+        add(evidence.reason.verdict, evidence.reason.code, evidence.reason.detail);
+      }
     }
   }
   if (batching && !replay) {
