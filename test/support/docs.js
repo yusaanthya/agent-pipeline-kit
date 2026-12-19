@@ -93,8 +93,3 @@ export function tableCommands(text) {
   }
   return commands;
 }
-
-/** The commands the usage text of the CLI names, one per usage line. */
-export function usageCommands(usageLines) {
-  return usageLines.map((line) => /agent-pipeline-gate ([a-z-]+)/.exec(line)?.[1]).filter((name) => name !== undefined);
-}

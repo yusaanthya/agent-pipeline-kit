@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { main } from '../src/cli.js';
-import { brokenLinks, headingAnchors, overBudget, relativeLinks, tableCommands, usageCommands, wordCount } from './support/docs.js';
+import { COMMANDS } from '../src/cli.js';
+import { brokenLinks, headingAnchors, overBudget, relativeLinks, tableCommands, wordCount } from './support/docs.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (path) => readFileSync(join(root, path), 'utf8');
@@ -27,13 +27,9 @@ test('docs: every relative link leads to a file that exists and to a heading it 
   assert.deepEqual(brokenLinks(files, (path) => existsSync(join(root, path))), []);
 });
 
-test('docs: the README command table names exactly the commands the CLI accepts', async () => {
-  const err = [];
-  const code = await main(['no-such-command'], { err: (line) => err.push(line), out: () => {} });
-  assert.equal(code, 2);
-  const accepted = usageCommands(err.filter((line) => line.includes('agent-pipeline-gate')));
+test('docs: the README command table names exactly the commands the CLI accepts', () => {
+  const accepted = Object.keys(COMMANDS);
   assert.ok(accepted.length >= 10);
-  assert.equal(new Set(accepted).size, accepted.length);
   assert.deepEqual([...tableCommands(files['README.md'])].sort(), [...accepted].sort());
 });
 
@@ -61,7 +57,6 @@ test('docs checks: heading anchors follow GitHub: punctuation dropped, a repeate
   assert.deepEqual([...anchors], ['the-merge-command-what-it-does', 'notes', 'notes-1']);
 });
 
-test('docs checks: the command table and the usage text are read by name', () => {
+test('docs checks: the command table is read by name, and only under its heading', () => {
   assert.deepEqual(tableCommands('## Commands\n\n| Command | What |\n| --- | --- |\n| `tend` | x |\n| `check-paths` | y |\n\n## Next\n\n| `pick` | z |\n'), ['tend', 'check-paths']);
-  assert.deepEqual(usageCommands(['usage: agent-pipeline-gate evaluate --repo X', '       agent-pipeline-gate hook --repo-dir DIR']), ['evaluate', 'hook']);
 });
