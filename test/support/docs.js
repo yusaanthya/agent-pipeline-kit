@@ -93,3 +93,48 @@ export function tableCommands(text) {
   }
   return commands;
 }
+
+/** The contents of the fenced code blocks of one language, in order. */
+export function fencedBlocks(text, language) {
+  const blocks = [];
+  let open = null;
+  for (const line of text.split('\n')) {
+    if (open === null) {
+      if (line.trim() === `\`\`\`${language}`) open = [];
+    } else if (line.trim() === '```') {
+      blocks.push(open.join('\n'));
+      open = null;
+    } else {
+      open.push(line);
+    }
+  }
+  return blocks;
+}
+
+/**
+ * What a diagram names that the code also names: the `.agent-line/` paths, the
+ * prefixes of branches under `claude/`, and the commands listed after `kit commands:`.
+ * @param {string} diagram the source of one Mermaid block
+ * @returns {{paths: string[], branchPrefixes: string[], commands: string[]}}
+ */
+export function diagramNames(diagram) {
+  const paths = [...diagram.matchAll(/\.agent-line\/[A-Za-z0-9._/-]*/g)].map((m) => m[0].replace(/\/$/, ''));
+  const branchPrefixes = [...diagram.matchAll(/claude\/[a-z]+-/g)].map((m) => m[0]);
+  const listed = /kit commands:([a-z, -]+)/.exec(diagram);
+  const commands = listed === null ? [] : listed[1].split(',').map((name) => name.trim()).filter(Boolean);
+  return { paths, branchPrefixes, commands };
+}
+
+/** The names of a diagram that the code does not have, each as `<kind>: <name>`. */
+export function unknownDiagramNames(names, known) {
+  return [
+    ...names.paths.filter((path) => !known.paths.includes(path)).map((path) => `path: ${path}`),
+    ...names.branchPrefixes.filter((prefix) => !known.isQueueBranch(`${prefix}x1`)).map((prefix) => `branch prefix: ${prefix}`),
+    ...names.commands.filter((name) => !known.commands.includes(name)).map((name) => `command: ${name}`),
+  ];
+}
+
+/** The top-level keys of a JSON snippet whose value differs from the same key of the whole. */
+export function snippetDifferences(snippet, whole) {
+  return Object.keys(snippet).filter((key) => JSON.stringify(snippet[key]) !== JSON.stringify(whole[key]));
+}

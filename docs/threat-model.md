@@ -31,3 +31,6 @@ State at this commit. The gate is a guardrail against honest agent mistakes: an 
 - Recorded from the review of the `audit` command and not fixed, because the inputs have not been seen in a real run; both are described under [Audit a base branch](audit.md#audit-a-base-branch):
   - A base moved to GitHub's own test merge commit of an open pull request may give no finding.
   - A base moved back to an earlier commit, or deleted and created again, gives no finding.
+- Recorded from the review of the README diagram check and not fixed, because no diagram has been written that way; the check is [the documentation checks](../test/docs.test.js):
+  - A command named anywhere but the first `kit commands:` label of the diagram is not compared with the commands the CLI accepts.
+  - A branch prefix outside `claude/` is not compared with the queue branch pattern.
