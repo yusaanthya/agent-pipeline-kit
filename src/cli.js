@@ -27,7 +27,7 @@ const USAGE = [
   '       agent-pipeline-gate audit --repo OWNER/NAME --base BRANCH --from SHA',
 ];
 
-const COMMANDS = {
+export const COMMANDS = {
   evaluate: { required: ['repo', 'pr', 'repo-dir'], optional: ['lane', 'manifest'] },
   replay: { required: ['repo', 'pr', 'repo-dir'], optional: ['manifest'] },
   backtest: { required: ['repo', 'repo-dir', 'since', 'until'], optional: ['base', 'manifest'] },
