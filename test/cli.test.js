@@ -131,6 +131,9 @@ test('cli: replay failure carries null merge facts', async () => {
 const usageRows = [
   { name: 'no arguments', argv: [] },
   { name: 'merge without its options', argv: ['merge'] },
+  { name: 'batch without its options', argv: ['batch'] },
+  { name: 'batch with --pr', argv: ['batch', '--repo', 'owner/repo', '--repo-dir', '/c', '--pr', '7'] },
+  { name: 'batch with --manifest', argv: ['batch', '--repo', 'owner/repo', '--repo-dir', '/c', '--manifest', '/tmp/m.json'] },
   { name: 'help is not a command', argv: ['--help'] },
   { name: 'unknown option', argv: [...evalArgs, '--force', 'x'] },
   { name: 'option without a value', argv: [...evalArgs, '--lane'] },

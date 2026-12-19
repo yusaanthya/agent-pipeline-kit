@@ -219,6 +219,63 @@ row('46b', 'mergeable missing', (i) => { delete i.pr.mergeable; }, 'wait:mergeab
 row(47, 'mergeable false, base an ancestor', (i) => { i.pr.mergeable = false; }, 'blocked:not-mergeable', 'not-mergeable');
 row(48, 'mergeable false, base not an ancestor', (i) => { i.pr.mergeable = false; i.baseIsAncestor = false; }, 'update:base', 'base-not-ancestor');
 
+// Batch tests: a queue lane that sets max_batch.
+const T = ['tree-0', 'tree-1', 'tree-2'];
+const OTHER_HEAD = 'e'.repeat(40);
+const batchOf = (heads, checkRuns = [checkRun()]) => ({
+  commit: 'f'.repeat(40), valid: true, baseSha: BASE_SHA, baseTree: T[0], heads, trees: T.slice(1, heads.length + 1), checkRuns,
+});
+const batching = (input, batches = [], extra = {}) => {
+  editManifest(input, (m) => { m.lanes.runner.max_batch = 4; });
+  input.baseIsAncestor = false;
+  input.batch = { baseTree: T[0], trailer: { state: 'none' }, mergedTree: null, batches, ...extra };
+};
+row('44b', 'max_batch: base not an ancestor, no batch', (i) => { batching(i); }, 'test:batch', 'batch-needed');
+row('44c', 'max_batch: base not an ancestor, the collector gave no batch facts', (i) => { batching(i); delete i.batch; }, 'test:batch', 'batch-needed');
+row('44d', 'max_batch: first in a passed batch on the base tip', (i) => { batching(i, [batchOf([SHA, OTHER_HEAD])]); }, 'merge', null);
+row('44e', 'max_batch: second in a passed batch', (i) => { batching(i, [batchOf([OTHER_HEAD, SHA])]); }, 'wait:batch', 'batch-order');
+row('44f', 'max_batch: second in a passed batch after the first landed', (i) => {
+  batching(i, [batchOf([OTHER_HEAD, SHA])], { baseTree: T[1], trailer: { state: 'one', sha: 'f'.repeat(40) } });
+}, 'merge', null);
+row('44g', 'max_batch: the batch check is running', (i) => { batching(i, [batchOf([SHA], [checkRun({ status: 'in_progress', conclusion: null })])]); }, 'wait:batch', 'batch-pending');
+row('44h', 'max_batch: failed alone in a batch', (i) => { batching(i, [batchOf([SHA], [checkRun({ conclusion: 'failure' })])]); }, 'fix:ci', 'batch-check-failed');
+row('44i', 'max_batch: failed with another in a batch', (i) => { batching(i, [batchOf([SHA, OTHER_HEAD], [checkRun({ conclusion: 'failure' })])]); }, 'test:batch', 'batch-failed');
+row('44i2', 'max_batch: the batch check was cancelled', (i) => { batching(i, [batchOf([SHA, OTHER_HEAD], [checkRun({ conclusion: 'cancelled' })])]); }, 'blocked:batch', 'batch-check-conclusion');
+row('44j', 'max_batch: the own check failed and the batch is running, so the fix comes first', (i) => {
+  batching(i, [batchOf([SHA], [])]);
+  i.checkRuns = [checkRun({ conclusion: 'failure' })];
+}, 'fix:ci', 'check-failed', ['batch-pending']);
+row('44k', 'max_batch: no Codex review and no batch, so the wait comes first', (i) => {
+  batching(i);
+  i.codex.comments = [];
+}, 'wait:codex', 'no-summary', ['batch-needed']);
+row('44l', 'max_batch: a conflict with the base still needs an update', (i) => { batching(i, [batchOf([SHA])]); i.pr.mergeable = false; }, 'update:base', 'base-not-ancestor');
+row('44m', 'max_batch: mergeable unknown with a passed batch', (i) => { batching(i, [batchOf([SHA])]); i.pr.mergeable = null; }, 'wait:mergeable', 'mergeable-unknown');
+row('44n', 'max_batch: the head contains the base tip, so no batch is asked for', (i) => { batching(i); i.baseIsAncestor = true; }, 'merge', null);
+row('44o', 'max_batch: the base tip names a batch but holds another tree', (i) => {
+  batching(i, [batchOf([OTHER_HEAD])], { baseTree: 'tree-x', trailer: { state: 'one', sha: 'f'.repeat(40) } });
+  i.baseIsAncestor = true;
+}, 'blocked:batch', 'batch-tree-mismatch');
+row('44p', 'max_batch: the base tip names two batches', (i) => { batching(i, [], { trailer: { state: 'many' } }); i.baseIsAncestor = true; }, 'blocked:batch', 'batch-trailer-ambiguous');
+row('44q', 'max_batch on the queue lane does not change a caller lane: base not an ancestor', (i) => {
+  asCaller(i);
+  batching(i, [batchOf([SHA])]);
+}, 'update:base', 'base-not-ancestor');
+row('44r', 'max_batch: fix-round cap on a pull request that failed alone in a batch', (i) => {
+  batching(i, [batchOf([SHA], [checkRun({ conclusion: 'failure' })])]);
+  editManifest(i, (m) => { m.lanes.runner.max_fix_rounds = 1; });
+  i.firstParentLog = 'fix: x\n\nReview-fix-round: 1\n';
+}, 'hold:owner', 'fix-round-cap', ['batch-check-failed']);
+row('44s', 'max_batch replay: the merge commit names the batch and holds the tree after the head', (i) => {
+  batching(i, [batchOf([SHA])], { trailer: { state: 'one', sha: 'f'.repeat(40) }, mergedTree: T[1] });
+  replay(i);
+}, 'merge', null);
+row('44t', 'max_batch replay: the merge commit names no batch', (i) => { batching(i, [batchOf([SHA])], { mergedTree: T[1] }); replay(i); }, 'test:batch', 'batch-needed');
+row('44u', 'max_batch replay: the merge holds another tree', (i) => {
+  batching(i, [batchOf([SHA])], { trailer: { state: 'one', sha: 'f'.repeat(40) }, mergedTree: 'tree-x' });
+  replay(i);
+}, 'blocked:batch', 'batch-tree-mismatch');
+
 // Replay.
 const replay = (input) => {
   input.asOf = '2026-11-10T12:00:00Z';
@@ -464,6 +521,16 @@ test('verdict 1: merge parameters of the baseline', () => {
   assert.equal(result.lane, 'runner');
   assert.deepEqual(result.codex, { state: 'clean', code: null });
   assert.deepEqual(result.limits, []);
+});
+
+test('verdict 44d: a merge on batch evidence names the batch; a merge without one has no batch key', () => {
+  const input = baseline();
+  batching(input, [batchOf([SHA, OTHER_HEAD])]);
+  assert.deepEqual(evaluate(input).merge, { method: 'squash', expectedHeadSha: SHA, commitMessage: 'Auto-Merged-By: test-runner', batch: 'f'.repeat(40) });
+  const upToDate = baseline();
+  batching(upToDate, [batchOf([SHA])]);
+  upToDate.baseIsAncestor = true;
+  assert.deepEqual(evaluate(upToDate).merge, { method: 'squash', expectedHeadSha: SHA, commitMessage: 'Auto-Merged-By: test-runner' });
 });
 
 test('verdict 16: a caller lane merges with its own marker', () => {

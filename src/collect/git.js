@@ -1,5 +1,6 @@
 // Git commands use argument arrays. They leave the worktree untouched and read
-// pull request blobs as data.
+// pull request blobs as data. One command writes to origin: `push`, which only
+// the `batch` command calls.
 import { parseLogGraph, parseLsTree, parseNumstat, parseRawDiff } from './parse.js';
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -94,6 +95,41 @@ export function makeGit(run, repoDir) {
     // Every commit reachable from `ref`, with its parents and its message.
     async logGraph(ref) {
       return parseLogGraph((await ok(['log', '-z', '--format=%H %P%n%B', ref, '--'])).stdout);
+    },
+    // The tree of a commit.
+    tree: (rev) => sha(['rev-parse', '--verify', '--quiet', `${rev}^{tree}`]),
+    // The parents of a commit, first parent first.
+    async parents(commit) {
+      const parts = text(await ok(['rev-list', '--parents', '-n', '1', commit])).split(' ');
+      if (parts[0] !== commit || parts.some((part) => !SHA.test(part))) throw new Error('git rev-list --parents returned an unexpected value');
+      return parts.slice(1);
+    },
+    // The tree of merging commit `b` into commit `a`, computed in the object store:
+    // no worktree, no index, and no pull request code runs. Not clean means a conflict.
+    async mergeTree(a, b) {
+      const result = await exec(['merge-tree', '--write-tree', '--no-messages', a, b]);
+      const tree = result.stdout.toString('utf8').split('\n')[0].trim();
+      if (result.code === 1) return { clean: false };
+      if (result.code !== 0 || !SHA.test(tree)) {
+        throw new Error(`git merge-tree failed (exit ${result.code}): ${result.stderr.toString('utf8').trim().slice(0, 300)}`);
+      }
+      return { clean: true, tree };
+    },
+    // A commit object for a tree; it is on no branch until it is pushed.
+    async commitTree(tree, parents, message) {
+      const result = await exec([
+        '-c', 'user.name=agent-pipeline-kit', '-c', 'user.email=agent-pipeline-kit@users.noreply.github.com',
+        'commit-tree', tree, ...parents.flatMap((parent) => ['-p', parent]), '-m', message,
+      ]);
+      const out = text(result);
+      if (result.code !== 0 || !SHA.test(out)) {
+        throw new Error(`git commit-tree failed (exit ${result.code}): ${result.stderr.toString('utf8').trim().slice(0, 300)}`);
+      }
+      return out;
+    },
+    // Creates a branch on origin at a commit. Never forced: an existing branch is not moved backwards or aside.
+    async push(commit, branch) {
+      await ok(['push', '--quiet', 'origin', `${commit}:refs/heads/${branch}`], { timeoutMs: 300_000 });
     },
     async deleteRef(ref) {
       try {
