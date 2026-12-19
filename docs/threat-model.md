@@ -36,6 +36,13 @@ State at this commit. The gate is a guardrail against honest agent mistakes: an 
 
 - A merge or push that does not pass the hook, including `gh api`, and a changed hook or manifest by someone who can write to the repository. `audit` reports such a push to a base branch afterwards; it does not stop it.
 - A hook command gated on an environment variable does not run where the variable is missing, so the merge is not gated there.
+- Between two merges of one batch the base holds a state that was tested only as part of the whole batch. If the rest of the batch never merges, that state stays until the next batch is tested on it.
+- A flaky required check splits a batch and can send a pull request to `fix` for a failure that is not its own.
+- One-call changes to gate inputs: un-drafting, removing a title marker, closing a halt issue, editing or deleting a Codex comment. The gate treats them as agent-writable inputs that can only remove a stop the owner set.
+- The gate checks the diff at merge time. It does not protect against code that runs before the merge, such as a workflow a pull request changes and runs.
+
+**Recorded from reviews.** Not fixed, because the inputs have not been seen in a real run.
+
 - Recorded from the review of the batch change and not fixed, because the inputs have not been seen in a real run:
   - `git push` runs a `pre-push` hook if the clone has one, for example through `core.hooksPath`; `batch` does not pass `--no-verify`. A hook from the checked-out branch would run, and a failing one gives `batch-failed` on every run.
   - Two queue pull requests whose heads are the same commit: `batch` merges that commit twice, the gate rejects the result as `repeated-head`, and each run pushes one more branch. Claim commits make the heads of two items differ.
@@ -43,10 +50,6 @@ State at this commit. The gate is a guardrail against honest agent mistakes: an 
 - Recorded from the review of the `audit` command and not fixed, because the inputs have not been seen in a real run; both are described under [Audit a base branch](audit.md#audit-a-base-branch):
   - A base moved to GitHub's own test merge commit of an open pull request may give no finding.
   - A base moved back to an earlier commit, or deleted and created again, gives no finding.
-- Between two merges of one batch the base holds a state that was tested only as part of the whole batch. If the rest of the batch never merges, that state stays until the next batch is tested on it.
-- A flaky required check splits a batch and can send a pull request to `fix` for a failure that is not its own.
-- One-call changes to gate inputs: un-drafting, removing a title marker, closing a halt issue, editing or deleting a Codex comment. The gate treats them as agent-writable inputs that can only remove a stop the owner set.
-- The gate checks the diff at merge time. It does not protect against code that runs before the merge, such as a workflow a pull request changes and runs.
 - Recorded from a 2026-11-24 review of 7d311ab..f4bbf2a and not fixed, because the inputs have not been seen in a real run:
   - R1: in a listed `sections_only` body, a line that looks like a heading but does not start with `## ` (a leading space, a tab, a setext underline, `#` or `###`, or text after U+2028) passes. A reader may take what follows as owner text.
   - R2: an unclosed code fence or `<!--` in a listed body passes and can make the following owner sections render wrongly on GitHub.
