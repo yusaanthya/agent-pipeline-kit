@@ -70,24 +70,7 @@ stateDiagram-v2
 
 The manifest pins a kit commit by SHA, and the owner approves pin changes. The kit is not vendored. The public kit uses synthetic or public fixtures. Private consumer names, account and deployment settings, queue and report data, and secrets stay outside it. Existing GitHub controls stay in force.
 
-```mermaid
-flowchart TD
-  subgraph KIT["agent-pipeline-kit, public, one copy"]
-    k["Gate library and tests<br/>queue item format"]
-  end
-  subgraph REPO["Each consumer repository keeps only"]
-    m1["manifest<br/>pins a kit commit"]
-    m2["its own run procedure and rules"]
-    m4["queue and reports"]
-  end
-  subgraph RUN["When a scheduled task runs"]
-    rd["Read the manifest"] --> ft["Fetch the kit at the pinned commit"] --> go["Follow the repository's own procedure:<br/>tend, merge, pick"]
-  end
-  k -.->|"referenced by commit SHA"| m1
-  m1 --> rd
-  m2 --> go
-  go -->|"writes"| m4
-```
+What the kit holds, what each consumer keeps and what a run does are drawn in [How repositories share it](../README.md#how-repositories-share-it).
 
 ## Shared policy and cutover
 

@@ -12,7 +12,7 @@ import { makeGithub } from './github.js';
 const REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const SHA = /^[0-9a-f]{40}$/;
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
-const MANIFEST_PATH = '.agent-line/manifest.json';
+export const MANIFEST_PATH = '.agent-line/manifest.json';
 
 function need(condition, message) {
   if (!condition) throw new Error(message);
