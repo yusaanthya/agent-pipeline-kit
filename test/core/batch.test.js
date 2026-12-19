@@ -98,10 +98,18 @@ test('batchEvidence: several batches hold the head / the strongest one decides, 
   }
   for (const list of [[group, alone, pending], [pending, alone, group]]) assert.equal(evidence(facts(list), H1).reason.code, 'batch-pending');
   for (const list of [[group, alone], [alone, group]]) assert.equal(evidence(facts(list), H1).reason.code, 'batch-check-failed');
-  // Neither passed nor failed stops only when no other batch says more.
+  // Neither passed nor failed stops the head, whatever a failed batch or a turn in a passed one says:
+  // either of those would ask for another batch, which could end the same way on every run.
   const stopped = batch('c-stop', [H1, H2], cancelled);
-  for (const list of [[stopped, group], [group, stopped]]) assert.equal(evidence(facts(list), H1).reason.code, 'batch-failed');
-  assert.equal(evidence(facts([stopped]), H1).reason.code, 'batch-check-conclusion');
+  for (const list of [[stopped, group], [group, stopped]]) assert.equal(evidence(facts(list), H1).reason.code, 'batch-check-conclusion');
+  const waiting = batch('c-wait', [H3, H2], ok);
+  for (const list of [[stopped, waiting], [waiting, stopped]]) {
+    assert.deepEqual(evidence(facts(list), H2).reason, { verdict: 'blocked:batch', code: 'batch-check-conclusion', detail: 'check on c-stop' });
+  }
+  // A passed or unfinished batch, or a failure alone, still says more.
+  assert.deepEqual(evidence(facts([stopped, passed]), H1), { reason: null, commit: 'c-ok' });
+  assert.equal(evidence(facts([stopped, pending]), H1).reason.code, 'batch-pending');
+  assert.equal(evidence(facts([stopped, alone]), H1).reason.code, 'batch-check-failed');
   // A new head after a fix is in no failed batch.
   assert.deepEqual(evidence(facts([group, alone]), H3), needed);
 });

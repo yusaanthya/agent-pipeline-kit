@@ -62,8 +62,10 @@ export function batchChecks(checkRuns, checks, tMs) {
 
 // What one batch says about a head, strongest first. A head that failed alone on
 // this base is fixed even while it waits its turn in an older batch: that batch
-// passed with heads before it that have not merged.
-const STRENGTH = ['tested', 'pending', 'failed-alone', 'order', 'failed', 'other'];
+// passed with heads before it that have not merged. A check that neither passed
+// nor failed outranks everything that would ask for another batch (`order`,
+// `failed`), so that a batch is never built again for a result that says nothing.
+const STRENGTH = ['tested', 'pending', 'failed-alone', 'other', 'order', 'failed'];
 
 /**
  * What the batches prove for a pull request head that does not contain the base tip.
