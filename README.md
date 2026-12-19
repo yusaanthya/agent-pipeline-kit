@@ -313,6 +313,7 @@ State at this commit. The gate is a guardrail against honest agent mistakes: an 
 - A hook command gated on an environment variable does not run where the variable is missing, so the merge is not gated there.
 - Recorded from the review of the batch change and not fixed, because the inputs have not been seen in a real run:
   - `git push` runs a `pre-push` hook if the clone has one, for example through `core.hooksPath`; `batch` does not pass `--no-verify`. A hook from the checked-out branch would run, and a failing one gives `batch-failed` on every run.
+  - Two queue pull requests whose heads are the same commit: `batch` merges that commit twice, the gate rejects the result as `repeated-head`, and each run pushes one more branch. Claim commits make the heads of two items differ.
   - `git merge-tree` reads `.gitattributes` from the clone's worktree, and a merge driver runs if the clone's git configuration defines one. A `merge=` attribute there changes what merges cleanly, so the batch depends on what is checked out; a clone with other attributes judges the batch `tree-differs` and builds another.
 - Between two merges of one batch the base holds a state that was tested only as part of the whole batch. If the rest of the batch never merges, that state stays until the next batch is tested on it.
 - A flaky required check splits a batch and can send a pull request to `fix` for a failure that is not its own.
