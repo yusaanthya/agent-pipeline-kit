@@ -620,6 +620,34 @@ test('collectPick: the queue folder at the base tip, the lists, the claim dates 
   for (const call of world.calls.filter((c) => c.cmd === 'gh')) assert.deepEqual(call.args.slice(0, 3), ['api', '--method', 'GET']);
 });
 
+test('collectPick: one batch per queue, preserving byte boundaries, duplicate blobs and non-items', async () => {
+  const lsTree = [['a.md', ITEM_SHA], ['b.txt', ITEM_SHA], ['c.md', TIP], ['d.md', ITEM_SHA]]
+    .map(([name, id]) => `100644 blob ${id}\t.agent-line/queue/${name}\0`).join('');
+  const text = '茶\n\0x';
+  const world = pickWorld({ lsTree, blobs: { [ITEM_SHA]: text, [TIP]: '' } });
+  const { entries } = await collectPick(queueOpts, deps(world));
+  assert.deepEqual(entries.map((entry) => entry.text), [text, null, '', text]);
+  const reads = gitCalls(world).filter(({ args }) => args[2] === 'cat-file' && !args[4]?.includes(':'));
+  assert.deepEqual(reads.map((call) => call.options.input), [`${ITEM_SHA}\n${TIP}\n`]);
+});
+
+test('collectPick: a missing object or damaged batch fails closed, only buffer overflow retries per blob', async () => {
+  const lsTree = `100644 blob ${ITEM_SHA}\t.agent-line/queue/a.md\x00100644 blob ${TIP}\t.agent-line/queue/b.md\0`;
+  const collectBatch = (output) => collectPick(queueOpts, deps(pickWorld({
+    lsTree, blobs: { [ITEM_SHA]: 'a', [TIP]: 'b' },
+    runHook: (_, args) => {
+      if (args[3] !== '--batch') return;
+      if (output === null) throw new Error('overflow', { cause: { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' } });
+      return { code: 0, stdout: Buffer.from(output) };
+    },
+  })));
+  const valid = `${ITEM_SHA} blob 1\na\n${TIP} blob 1\nb\n`;
+  for (const bad of [`${ITEM_SHA} missing\n`, valid.replace(ITEM_SHA, TIP), valid.slice(0, -1), valid + 'x']) {
+    await assert.rejects(collectBatch(bad), /git cat-file --batch/);
+  }
+  assert.deepEqual((await collectBatch(null)).entries.map((entry) => entry.text), ['a', 'b']);
+});
+
 test('collectPick: a shallow clone / the base is fetched with --unshallow into the same ref; a full clone / without it', async () => {
   for (const shallow of [true, false]) {
     const world = pickWorld({ shallow });

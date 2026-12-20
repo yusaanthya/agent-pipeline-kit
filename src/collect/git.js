@@ -1,6 +1,6 @@
 // Git commands use argument arrays. They leave the worktree untouched and read
 // pull request blobs as data.
-import { parseLogGraph, parseLsTree, parseNumstat, parseRawDiff } from './parse.js';
+import { parseBlobTexts, parseLogGraph, parseLsTree, parseNumstat, parseRawDiff } from './parse.js';
 
 const SHA = /^[0-9a-f]{40}$/;
 const REF = /^[A-Za-z0-9._/-]+$/;
@@ -56,6 +56,22 @@ export function makeGit(run, repoDir) {
     },
     async blob(objectSha) {
       return (await ok(['cat-file', 'blob', objectSha])).stdout;
+    },
+    async blobTexts(objectShas) {
+      const ids = [...new Set(objectShas)];
+      if (!ids.every((id) => SHA.test(id))) throw new Error('git returned an invalid blob SHA');
+      if (ids.length > 1) {
+        try {
+          const result = await ok(['cat-file', '--batch'], { input: ids.join('\n') + '\n' });
+          return parseBlobTexts(result.stdout, ids);
+        } catch (error) {
+          // The buffer limit used to apply per blob. Keep that limit for large queues.
+          if (error.cause?.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw error;
+        }
+      }
+      const texts = new Map();
+      for (const id of ids) texts.set(id, (await this.blob(id)).toString('utf8'));
+      return texts;
     },
     // The size in bytes of a blob, without reading it.
     async blobSize(objectSha) {

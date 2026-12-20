@@ -333,12 +333,11 @@ export async function collectPick(options, deps) {
     const baseSha = await git.resolve(refs.base);
 
     // The queue folder at the base tip; only item files are read.
-    const entries = [];
-    for (const entry of await git.listTree(baseSha, QUEUE_DIR)) {
-      const read = isItemFile(entry);
-      if (read) need(SHA.test(entry.sha), 'git returned an invalid blob SHA');
-      entries.push({ name: entry.name, type: entry.type, text: read ? (await git.blob(entry.sha)).toString('utf8') : null });
-    }
+    const tree = await git.listTree(baseSha, QUEUE_DIR);
+    const texts = await git.blobTexts(tree.filter(isItemFile).map((entry) => entry.sha));
+    const entries = tree.map((entry) => ({
+      name: entry.name, type: entry.type, text: isItemFile(entry) ? texts.get(entry.sha) : null,
+    }));
 
     const pulls = mapItems(await gh.paginate(`/repos/${repo}/pulls?state=all`), listedPull);
     const branches = mapItems(await gh.paginate(`/repos/${repo}/branches`), (b) => {
