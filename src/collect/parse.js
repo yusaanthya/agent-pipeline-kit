@@ -80,6 +80,25 @@ export function parseNumstat(buffer) {
   });
 }
 
+// `git cat-file --batch` returns a header, exactly size bytes, then LF per object.
+// Missing objects are reported in-band even when git exits successfully.
+export function parseBlobTexts(buffer, ids) {
+  const texts = new Map();
+  let offset = 0;
+  for (const id of ids) {
+    const lf = buffer.indexOf(10, offset);
+    if (lf < 0) throw new Error('truncated git cat-file --batch header');
+    const header = /^([0-9a-f]{40}) blob (\d+)$/.exec(buffer.toString('latin1', offset, lf));
+    if (!header || header[1] !== id) throw new Error('unexpected git cat-file --batch header');
+    const end = lf + 1 + Number(header[2]);
+    if (buffer[end] !== 10) throw new Error('truncated git cat-file --batch blob');
+    texts.set(id, buffer.toString('utf8', lf + 1, end));
+    offset = end + 1;
+  }
+  if (offset !== buffer.length) throw new Error('extra git cat-file --batch output');
+  return texts;
+}
+
 const LS_TREE_META = /^(\d{6}) ([a-z]+) ([0-9a-f]{40})\t/;
 const SHA = /^[0-9a-f]{40}$/;
 

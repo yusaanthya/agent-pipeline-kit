@@ -29,7 +29,7 @@ export function run(cmd, args, { cwd, maxBuffer = 256 * 1024 * 1024, timeoutMs =
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
     }, (error, stdout, stderr) => {
       if (error && typeof error.code !== 'number') {
-        reject(new Error(`${cmd} failed: ${error.killed ? 'timed out' : error.message}`));
+        reject(new Error(`${cmd} failed: ${error.killed ? 'timed out' : error.message}`, { cause: error }));
       } else {
         resolve({ stdout, stderr, code: error ? error.code : 0 });
       }

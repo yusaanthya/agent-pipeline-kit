@@ -34,3 +34,4 @@ State at this commit. The gate is a guardrail against honest agent mistakes: an 
 - Recorded from the review of the README diagram check and not fixed, because no diagram has been written that way; the check is [the documentation checks](../test/docs.test.js):
   - A command named anywhere but the first `kit commands:` label of the diagram is not compared with the commands the CLI accepts.
   - A branch prefix outside `claude/` is not compared with the queue branch pattern.
+- `pick` gives one Git process 120 seconds to read all distinct queue items. On a slow filesystem, the batch could time out even if each item would fit its own 120-second limit. A timeout stops collection before selection.
