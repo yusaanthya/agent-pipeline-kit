@@ -75,10 +75,7 @@ export function makeGithub(run) {
   // The path is built here from a validated repository and number, and the body
   // goes as JSON on standard input, so that no value is read as a `gh api` field or file.
   async function mergePull(repo, number, { method, sha, title, message }) {
-    if (typeof repo !== 'string' || !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo) || repo.split('/').some((p) => p === '.' || p === '..')) {
-      throw new Error(`refusing to merge in an unexpected repository: ${JSON.stringify(repo)}`);
-    }
-    if (!Number.isSafeInteger(number) || number < 1) throw new Error(`refusing to merge an unexpected pull request number: ${JSON.stringify(number)}`);
+    checkTarget(repo, number, 'merge');
     const path = `/repos/${repo}/pulls/${number}/merge`;
     const input = JSON.stringify({ merge_method: method, sha, commit_title: title, commit_message: message });
     const result = await run('gh', ['api', '--method', 'PUT', '-H', 'Accept: application/vnd.github+json', '-H', 'Content-Type: application/json', path, '--input', '-'], {
