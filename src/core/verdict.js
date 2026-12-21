@@ -2,7 +2,7 @@
 // Pure: no I/O, no clock, no randomness, no environment reads. It never
 // mutates its input.
 import {
-  ACTIONS_APP_SLUG, FLOOR, QUEUE_BRANCH, REPORT_DIR, VERDICT_ORDER,
+  ACTIONS_APP_SLUG, FLOOR, MERGE_QUEUE_BOT, QUEUE_BRANCH, REPORT_DIR, VERDICT_ORDER,
 } from './constants.js';
 import { matches } from './glob.js';
 import { evaluateContentRules } from './content.js';
@@ -40,15 +40,15 @@ import { readCodexState, codexReason } from './codex.js';
  */
 
 /**
- * @typedef {object} MergeQueueFacts       GitHub GraphQL, read in one query after the REST pull request
- * @property {string} pullId               the pull request's node id, for the enqueue
- * @property {boolean} inQueue
- * @property {string|null} entryState      the queue entry's state while in the queue
- * @property {{createdAt: string, reason: string|null}|null} removal the latest removal from the queue
+ * @typedef {object} MergeQueueFacts       GitHub REST: the issue timeline, the repository, the pull request, the branch rules
+ * @property {boolean} inQueue             the latest merge-queue event of the timeline is `added_to_merge_queue`
+ * @property {string|null} addedAt         that event's time, while in the queue
+ * @property {{createdAt: string|null, actor: {id: number|null, login: string|null, type: string|null}|null}|null} removal
+ *           the latest event, when it is `removed_from_merge_queue`; REST gives no reason, only the actor
  * @property {string|null} body            the pull request body
  * @property {string|null} squashTitle     the repository's squash_merge_commit_title
  * @property {string|null} squashMessage   the repository's squash_merge_commit_message
- * @property {string|null} mergeMethod     the merge method of the base branch's merge queue; null without a queue
+ * @property {string[]} mergeMethods       `parameters.merge_method` of each active `merge_queue` rule of the base
  */
 
 /**
@@ -183,15 +183,16 @@ const mergeOf = (lane, headSha) => (lane.merge === 'queue'
 // Whether the latest removal from the merge queue was of the current head: some check
 // run of the Actions app on the head started no later than the removal. A head pushed
 // after the removal has only later runs; a queued head had passing checks before it was
-// queued. An unreadable time counts as earlier: it can only stop a merge, never enable one.
-function removalOfHead(removal, checkRuns) {
-  const removedAt = timeOf(removal.createdAt);
-  if (Number.isNaN(removedAt)) return true;
+// queued. An unreadable start time counts as earlier: it can only stop a merge.
+function removalOfHead(removedAt, checkRuns) {
   return (checkRuns ?? []).some((run) => run.app?.slug === ACTIONS_APP_SLUG && !(timeOf(run.started_at) > removedAt));
 }
 
+// The merge queue's own account, by id, login and type: its removals are automatic.
+const isQueueBot = (actor) => actor?.id === MERGE_QUEUE_BOT.id && actor?.login === MERGE_QUEUE_BOT.login && actor?.type === 'Bot';
+
 /**
- * The merge-queue conditions of a live pull request on a lane that merges through the queue.
+ * The merge-queue conditions of a live, open pull request on a lane that merges through the queue.
  * @param {MergeQueueFacts|undefined} queue
  * @param {object[]} checkRuns
  * @param {boolean} baseIsAncestor
@@ -200,14 +201,22 @@ function removalOfHead(removal, checkRuns) {
 function queueReasons(queue, checkRuns, baseIsAncestor) {
   if (typeof queue !== 'object' || queue === null) return [{ verdict: 'blocked:input', code: 'queue-state-missing' }];
   if (queue.inQueue !== false) {
-    return [typeof queue.entryState === 'string'
-      ? { verdict: 'wait:queue', code: 'in-merge-queue', detail: queue.entryState }
+    return [typeof queue.addedAt === 'string'
+      ? { verdict: 'wait:queue', code: 'in-merge-queue', detail: `added at ${queue.addedAt}` }
       : { verdict: 'wait:queue', code: 'in-merge-queue' }];
   }
   const removal = queue.removal;
-  if (removal === null || removal === undefined || removal.reason === 'merged' || !removalOfHead(removal, checkRuns)) return [];
-  const detail = `${removal.reason ?? 'unknown'} at ${removal.createdAt}`;
-  if (removal.reason !== 'failed_checks') return [{ verdict: 'hold:owner', code: 'queue-dequeued', detail }];
+  if (removal === null || removal === undefined) return [];
+  // An unreadable time or actor holds: whether the removal was of this head, and why, is unknown.
+  const removedAt = timeOf(removal.createdAt);
+  const actor = removal.actor;
+  if (Number.isNaN(removedAt) || typeof actor?.login !== 'string' || !Number.isSafeInteger(actor?.id)) {
+    return [{ verdict: 'hold:owner', code: 'queue-removal-unreadable', detail: JSON.stringify(removal).slice(0, 200) }];
+  }
+  if (!removalOfHead(removedAt, checkRuns)) return [];
+  const detail = `removed by ${actor.login} at ${removal.createdAt}`;
+  // The queue removes a pull request on failed or timed-out checks; any other actor dequeued it by hand.
+  if (!isQueueBot(actor)) return [{ verdict: 'hold:owner', code: 'queue-dequeued', detail }];
   return [{ verdict: baseIsAncestor ? 'hold:owner' : 'update:base', code: 'queue-failed', detail }];
 }
 
@@ -335,8 +344,8 @@ export function evaluate(input) {
     else if (pr.mergeable !== true && pr.mergeable !== false) add('wait:mergeable', 'mergeable-unknown');
   }
 
-  // Merge queue: live only, on a lane that merges through it.
-  if (queueRoute && !replay) {
+  // Merge queue: live only, on an open pull request of a lane that merges through it.
+  if (queueRoute && !replay && pr.state === 'open') {
     for (const reason of queueReasons(input.mergeQueue, input.checkRuns, input.baseIsAncestor)) add(reason.verdict, reason.code, reason.detail);
   }
 

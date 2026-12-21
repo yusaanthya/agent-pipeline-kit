@@ -212,30 +212,66 @@ async function runMerge(opts, io, kit) {
 // Whether a text has a line equal to `line`; a line may end in a carriage return.
 const hasLine = (text, line) => typeof text === 'string' && text.split('\n').some((l) => l.replace(/\r$/, '') === line);
 
+// How often, and how far apart, `merge` reads the result of an enqueue request.
+export const ENQUEUE_STATUS_READS = 6;
+export const ENQUEUE_STATUS_PAUSE_MS = 5_000;
+
+const messageOf = (answer) => (typeof answer?.details?.message === 'string' ? answer.details.message : null);
+
 // The queue route of `merge`: the squash commit GitHub's queue writes is the pull request
 // title and body, so the marker must be a line of the body and the settings must say so.
-// Then one write, the enqueue at the evaluated head; no retry.
+// Then one write, the enqueue request at the evaluated head, no retry, and a few reads
+// of its result.
 async function enqueue(opts, io, result, queue, refuse, kit) {
   const { expectedHeadSha, marker } = result.merge;
   if (!hasLine(queue.body, marker)) return refuse({ reason: 'marker-missing', detail: `the pull request body has no line ${JSON.stringify(marker)}` });
-  if (queue.mergeMethod !== 'SQUASH' || queue.squashTitle !== 'PR_TITLE' || queue.squashMessage !== 'PR_BODY') {
+  const methods = queue.mergeMethods ?? [];
+  if (methods.length === 0 || methods.some((m) => m !== 'SQUASH') || queue.squashTitle !== 'PR_TITLE' || queue.squashMessage !== 'PR_BODY') {
     return refuse({
       reason: 'squash-settings',
-      detail: `the merge queue must squash with title PR_TITLE and message PR_BODY; it has method ${queue.mergeMethod}, title ${queue.squashTitle}, message ${queue.squashMessage}`,
+      detail: `the merge queue must squash with title PR_TITLE and message PR_BODY; it has method ${methods.join(',') || 'none'}, title ${queue.squashTitle}, message ${queue.squashMessage}`,
     });
   }
-  let response;
+  const number = Number(opts.pr);
+  const gh = makeGithub(io.run);
+  const queued = () => {
+    io.out(JSON.stringify({ ...result, kit, merged: false, queued: true }));
+    return 0;
+  };
+  const unknown = (detail) => refuse({ reason: 'enqueue-unknown', detail: `the enqueue request was sent and its result is unknown: ${detail}` });
+  let sent;
   try {
-    response = await makeGithub(io.run).enqueuePull(opts.repo, Number(opts.pr), { pullId: queue.pullId, sha: expectedHeadSha });
+    sent = await gh.enqueuePull(opts.repo, number, { sha: expectedHeadSha });
   } catch (error) {
-    return refuse({ reason: 'merge-failed', detail: String(error?.message ?? error) });
+    return unknown(String(error?.message ?? error));
   }
-  const entry = response?.data?.enqueuePullRequest?.mergeQueueEntry;
-  if (typeof entry !== 'object' || entry === null || Array.isArray(response?.errors)) {
-    return refuse({ reason: 'merge-failed', detail: `GitHub did not report a queue entry: ${JSON.stringify(response).slice(0, 300)}` });
+  const { answer } = sent;
+  // GitHub refused the request: a 4xx answer or `failed`. Nothing was queued.
+  if (answer?.status === 'failed' || (sent.code !== 0 && /\(HTTP 4\d\d\)/.test(sent.detail))) {
+    return refuse({ reason: 'merge-failed', detail: messageOf(answer) ?? (sent.detail || JSON.stringify(answer).slice(0, 300)) });
   }
-  io.out(JSON.stringify({ ...result, kit, merged: false, queued: true }));
-  return 0;
+  if (sent.code !== 0) return unknown(sent.detail || JSON.stringify(answer).slice(0, 300));
+  // 200: the pull request is in the queue already.
+  if (answer?.status === 'enqueued') return queued();
+  const uuid = answer?.details?.uuid;
+  if (answer?.status !== 'pending' || typeof uuid !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(uuid)) {
+    return unknown(`GitHub answered ${JSON.stringify(answer).slice(0, 300)}`);
+  }
+  let last = `request ${uuid} still pending`;
+  for (let i = 0; i < ENQUEUE_STATUS_READS; i += 1) {
+    await io.sleep(ENQUEUE_STATUS_PAUSE_MS);
+    let status;
+    try {
+      status = await gh.enqueueStatus(opts.repo, number, uuid);
+    } catch (error) {
+      last = `request ${uuid}: ${String(error?.message ?? error)}`;
+      continue;
+    }
+    if (status?.status === 'enqueued') return queued();
+    if (status?.status === 'failed') return refuse({ reason: 'merge-failed', detail: messageOf(status) ?? JSON.stringify(status).slice(0, 300) });
+    last = `request ${uuid} answered ${JSON.stringify(status).slice(0, 200)}`;
+  }
+  return unknown(last);
 }
 
 // A query that failed or cannot be evaluated: no partial answer.
@@ -302,7 +338,7 @@ async function runAudit(opts, io, kit) {
 
 /**
  * @param {string[]} argv
- * @param {object} [overrides] test seams: collect, run, readFile, out, err, cliDir, now
+ * @param {object} [overrides] test seams: collect, run, readFile, out, err, cliDir, now, sleep
  * @returns {Promise<number>} the exit code
  */
 export async function main(argv, overrides = {}) {
@@ -314,6 +350,7 @@ export async function main(argv, overrides = {}) {
     err: (line) => process.stderr.write(`${line}\n`),
     cliDir: dirname(fileURLToPath(import.meta.url)),
     now: () => Date.now(),
+    sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     ...overrides,
   };
   let parsed;

@@ -48,9 +48,10 @@ export async function merge(over = {}, argv = mergeArgv) {
   const world = makeWorld({ ...over, pid: process.pid, refs: { HEAD: PINNED, ...over.refs }, rest: { ...noPromotion, ...codexCleanOn(), ...over.rest } });
   const out = [];
   const err = [];
-  const code = await main(argv, { run: world.run, out: (line) => out.push(line), err: (line) => err.push(line) });
+  const sleeps = [];
+  const code = await main(argv, { run: world.run, out: (line) => out.push(line), err: (line) => err.push(line), sleep: async (ms) => { sleeps.push(ms); } });
   const puts = world.calls.filter((c) => c.cmd === 'gh' && c.args.includes('PUT'));
-  return { code, result: out.length === 1 ? JSON.parse(out[0]) : null, out, err, world, puts };
+  return { code, result: out.length === 1 ? JSON.parse(out[0]) : null, out, err, world, puts, sleeps };
 }
 
 // `tend` and `pick` read lists of pull requests. Each listed queue pull request
@@ -158,26 +159,16 @@ export const queueManifest = (lane = {}) => JSON.stringify({
   schema: 1, kit: PINNED, checks: ['check'], codex_clean: 'no_blocking', hold_paths: [],
   lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'hold', auto: ['**'] }, marker: MARKER, merge: 'queue', ...lane } },
 });
-const reply = (stdout, code = 0, stderr = '') => ({ stdout: Buffer.from(stdout), stderr: Buffer.from(stderr), code });
 
-/**
- * The answer of the queue-state read for pull request `number` at `head`: not in the
- * queue, never removed, the marker in the body and the settings of the queue route.
- * `pull` edits the pull request, `repository` the settings.
- */
-export const queueStateAnswer = ({ number = 7, head = SHAS.HEAD, pull = {}, repository = {} } = {}) => reply(JSON.stringify({
-  data: {
-    repository: {
-      squashMergeCommitTitle: 'PR_TITLE', squashMergeCommitMessage: 'PR_BODY', mergeQueue: { configuration: { mergeMethod: 'SQUASH' } }, ...repository,
-      pullRequest: {
-        id: `PR_node${number}`, number, headRefOid: head, body: `Does x.\n\n${MARKER}\n`, isInMergeQueue: false, mergeQueueEntry: null,
-        timelineItems: { nodes: [] }, ...pull,
-      },
-    },
-  },
-}));
-export const enqueuedAnswer = () => reply(JSON.stringify({ data: { enqueuePullRequest: { mergeQueueEntry: { state: 'QUEUED' } } } }));
-
-/** A `graphql` answerer for the fake world: the queue-state read and the enqueue, each from the request's variables. */
-export const queueGraphql = ({ state = () => queueStateAnswer(), enqueue = () => enqueuedAnswer() } = {}) => (body) => (
-  body.query.startsWith('mutation') ? enqueue(body.variables) : state(body.variables));
+/** The merge queue's account as the REST timeline names it. */
+export const QUEUE_BOT = { login: 'github-merge-queue[bot]', id: 118344674, type: 'Bot' };
+export const OWNER = { login: 'owner', id: 5, type: 'User' };
+export const queueEvent = (event, created_at, actor = event === 'added_to_merge_queue' ? OWNER : QUEUE_BOT) => ({ event, created_at, actor });
+/** The REST reads of the queue route for pull request `number`: its timeline and the base's rules (a squashing queue by default). */
+export const queueRest = (number = 7, { timeline = [], rules = [{ type: 'merge_queue', parameters: { merge_method: 'SQUASH' } }] } = {}) => ({
+  [`/repos/${REPO}/issues/${number}/timeline`]: timeline,
+  [`/repos/${REPO}/rules/branches/main`]: rules,
+});
+/** The repository and pull request fields the queue route reads: the squash settings and a body with the marker. */
+export const QUEUE_REPO = { default_branch: 'main', squash_merge_commit_title: 'PR_TITLE', squash_merge_commit_message: 'PR_BODY' };
+export const queueBody = `Does x.\n\n${MARKER}\n`;

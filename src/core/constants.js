@@ -4,6 +4,9 @@
 // Copied from scripts/codex-review-gate.mjs in quorum-election-simulator.
 export const CODEX_BOT = Object.freeze({ id: 199175422, login: 'chatgpt-codex-connector[bot]' });
 
+// The account of GitHub's merge queue, as the issue timeline names the actor of its own removals.
+export const MERGE_QUEUE_BOT = Object.freeze({ id: 118344674, login: 'github-merge-queue[bot]' });
+
 // app.slug of check runs created by GitHub Actions.
 export const ACTIONS_APP_SLUG = 'github-actions';
 
