@@ -694,3 +694,12 @@ test('verdict Q: "merge": "direct" is the lane without the field, queue facts or
     assert.deepEqual(evaluate(direct), evaluate(plain));
   }
 });
+
+test('verdict Q: an unreadable removal time counts as a removal of the current head, also with no check run', () => {
+  const input = baseline();
+  queued(removed('failed_checks', 'not a time'))(input);
+  input.checkRuns = [];
+  const result = evaluate(input);
+  assert.equal(result.verdict, 'hold:owner');
+  assert.deepEqual(result.reasons.map((r) => r.code), ['queue-failed', 'check-missing']);
+});

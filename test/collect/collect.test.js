@@ -765,3 +765,9 @@ test('collect Q4: an answer of another pull request or head, or an incomplete on
   const failed = makeWorld({ blobs: { [trustKey]: queueManifestText() }, graphql: () => ({ stdout: Buffer.alloc(0), stderr: Buffer.from('gh: Could not resolve'), code: 1 }) });
   await assert.rejects(collect(opts(), deps(failed)), /queue state failed \(exit 1\): gh: Could not resolve/);
 });
+
+test('collect Q5: a timeline with more than the one latest removal throws', async () => {
+  const nodes = [{ createdAt: '2026-12-21T20:31:24Z', reason: 'failed_checks' }, { createdAt: '2026-12-21T20:42:22Z', reason: 'manual' }];
+  const world = makeWorld({ blobs: { [trustKey]: queueManifestText() }, graphql: () => queueAnswer({ timelineItems: { nodes } }) });
+  await assert.rejects(collect(opts(), deps(world)), /invalid merge-queue timeline/);
+});

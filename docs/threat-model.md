@@ -22,6 +22,7 @@ State at this commit. The gate is a guardrail against honest agent mistakes: an 
 
 - The marker lives in the body. A marker line left in the body of a pull request that someone else later merges, or enqueues, lands in that commit, and `backtest` then counts it as a kit merge.
 - The body and the squash settings are checked when `merge` runs, and GitHub freezes the message when it builds the merge group. An edit of the body, or of the settings or the ruleset, in between changes what lands.
+- Owner signals set after the enqueue are not honoured: a halt issue, a draft, a `[NEEDS-DECISION]` title, `merge: owner` in the queue item or a blocking Codex finding. The kit evaluates at hand-off and never dequeues, the same reason that excludes `freeze_while_open`.
 - `merged_by` of a queued merge is the account that enqueued, the same for the kit and for a person.
 - The removal rule reads check-run times: a commit that already had check runs before the removal, pushed to the pull request after it, counts as removed and holds. What GitHub records when a pull request is pushed while it is in the queue has not been observed.
 
@@ -42,4 +43,5 @@ State at this commit. The gate is a guardrail against honest agent mistakes: an 
   - A command named anywhere but the first `kit commands:` label of the diagram is not compared with the commands the CLI accepts.
   - A branch prefix outside `claude/` is not compared with the queue branch pattern.
 - Recorded from the review of the merge queue route and not fixed, because no real run has produced it: the removal rule assumes a queued head had an Actions check run before it was queued. That holds for an enqueue by `merge`, whose verdict needed one. If the ruleset requires no Actions check on the pull request head (checks only on the merge group, from another app or as commit statuses), a person or auto-merge can enqueue a head before its Actions runs start; when the owner then removes it and those runs start later, the removal reads as one before a push, and `merge` can enqueue the head again.
+- Recorded from the review of the merge queue route and not fixed, because no real run has produced them: the cycle of update, enqueue, queue failure and update again has no cap while the base keeps moving; and what a removal event says when a pull request is pushed while queued, and whether a `merged` removal can occur on a pull request that stays open, has not been observed.
 - `pick` gives one Git process 120 seconds to read all distinct queue items. On a slow filesystem, the batch could time out even if each item would fit its own 120-second limit. A timeout stops collection before selection.
