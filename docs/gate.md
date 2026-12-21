@@ -37,9 +37,9 @@ These reasons follow the usual precedence: `wait:queue` is a `wait:*` verdict, s
 
 - `enqueued`: `queued: true`, exit `0`. An immediate `enqueued` answer, "already in the merge queue", is the same: someone queued the pull request after the evaluation, at a head that cannot have moved since, and the caller treats it as queued.
 - `failed`, or a 4xx answer to the write (another head, refused fields): `reason: merge-failed`, GitHub's message in `detail`, exit `1`. Nothing was queued. Pending or failing required checks show up here.
-- Still `pending` after the last read, a status that cannot be read, a 5xx answer, or no answer to the write at all: `reason: enqueue-unknown`, exit `1`. The request was sent and may still succeed, so do not run `merge` again at once; the next `evaluate` or `tend` reads the queue state.
+- Still `pending` after the last read, a status that cannot be read, a 5xx answer, or no answer to the write at all: `reason: enqueue-unknown`, exit `1`. The request may or may not have been sent, and its result is unknown, so do not run `merge` again at once; the next `evaluate` or `tend` reads the queue state.
 
-**The caller** writes the marker line into the pull request body before it runs `merge`, and treats `queued: true` as queued, not merged: the pull request stays open until the queue merges it or removes it, and `tend` skips it while it waits.
+**The caller** writes the marker line into the pull request body before it runs `merge`, and treats `queued: true` as queued, not merged: the pull request stays open until the queue merges it or removes it, and `tend` skips it while it waits. "One write, no retry" holds per `merge` call, not across runs: if the `added_to_merge_queue` event is not yet in the timeline at the next evaluation, the verdict is `merge` again and that run sends a second `PUT`; GitHub answers 200 "already in the merge queue" and nothing is queued twice.
 
 ## Interpret results and adopt the gate
 
