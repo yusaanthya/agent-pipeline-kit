@@ -68,7 +68,7 @@ export const QUEUE_DIR = '.agent-line/queue';
 export const REPORT_DIR = '.agent-line/reports';
 
 // Verdict precedence. The first match wins. `blocked` stands for every `blocked:*`
-// verdict and `wait` for `wait:ci`, `wait:codex` and `wait:mergeable`.
+// verdict and `wait` for `wait:ci`, `wait:codex`, `wait:mergeable` and `wait:queue`.
 export const VERDICT_ORDER = Object.freeze([
   'wait:halt',
   'wait:freeze',

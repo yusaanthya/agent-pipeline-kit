@@ -175,7 +175,8 @@ async function runBacktest(opts, io, kit) {
 
 // Evaluates a pull request as `evaluate` does, and squash-merges it with the lane's
 // marker when the verdict is `merge` and this kit checkout is the commit the manifest
-// pins. One write, no retry; any other case writes nothing.
+// pins; on a lane that merges through the merge queue, it enqueues the pull request
+// instead. One write, no retry; any other case writes nothing.
 async function runMerge(opts, io, kit) {
   const { result, input } = await gate({
     repo: opts.repo,
@@ -191,6 +192,7 @@ async function runMerge(opts, io, kit) {
   if (result.verdict !== 'merge') return refuse();
   const pinned = parseManifest(input.manifestText).manifest.kit;
   if (kit !== pinned) return refuse({ reason: 'kit-mismatch', detail: `the kit checkout is ${kit}, the manifest pins ${pinned}` });
+  if (result.merge.route === 'queue') return enqueue(opts, io, result, input.mergeQueue, refuse, kit);
   const { method, expectedHeadSha, commitMessage } = result.merge;
   let response;
   try {
@@ -204,6 +206,35 @@ async function runMerge(opts, io, kit) {
     return refuse({ reason: 'merge-failed', detail: `GitHub did not report a merge: ${JSON.stringify(response).slice(0, 300)}` });
   }
   io.out(JSON.stringify({ ...result, kit, merged: true, mergeCommit: response.sha }));
+  return 0;
+}
+
+// Whether a text has a line equal to `line`; a line may end in a carriage return.
+const hasLine = (text, line) => typeof text === 'string' && text.split('\n').some((l) => l.replace(/\r$/, '') === line);
+
+// The queue route of `merge`: the squash commit GitHub's queue writes is the pull request
+// title and body, so the marker must be a line of the body and the settings must say so.
+// Then one write, the enqueue at the evaluated head; no retry.
+async function enqueue(opts, io, result, queue, refuse, kit) {
+  const { expectedHeadSha, marker } = result.merge;
+  if (!hasLine(queue.body, marker)) return refuse({ reason: 'marker-missing', detail: `the pull request body has no line ${JSON.stringify(marker)}` });
+  if (queue.mergeMethod !== 'SQUASH' || queue.squashTitle !== 'PR_TITLE' || queue.squashMessage !== 'PR_BODY') {
+    return refuse({
+      reason: 'squash-settings',
+      detail: `the merge queue must squash with title PR_TITLE and message PR_BODY; it has method ${queue.mergeMethod}, title ${queue.squashTitle}, message ${queue.squashMessage}`,
+    });
+  }
+  let response;
+  try {
+    response = await makeGithub(io.run).enqueuePull(opts.repo, Number(opts.pr), { pullId: queue.pullId, sha: expectedHeadSha });
+  } catch (error) {
+    return refuse({ reason: 'merge-failed', detail: String(error?.message ?? error) });
+  }
+  const entry = response?.data?.enqueuePullRequest?.mergeQueueEntry;
+  if (typeof entry !== 'object' || entry === null || Array.isArray(response?.errors)) {
+    return refuse({ reason: 'merge-failed', detail: `GitHub did not report a queue entry: ${JSON.stringify(response).slice(0, 300)}` });
+  }
+  io.out(JSON.stringify({ ...result, kit, merged: false, queued: true }));
   return 0;
 }
 

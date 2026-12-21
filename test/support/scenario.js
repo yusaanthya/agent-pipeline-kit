@@ -151,3 +151,33 @@ export async function pickQueue({ items = {}, branches = [], pulls = [], dates =
   const code = await main(argv, { run: world.run, now: () => now, out: (line) => out.push(line), err: (line) => err.push(line) });
   return { code, result: out.length === 1 ? JSON.parse(out[0]) : null, out, err, world };
 }
+
+// The merge-queue route. A lane that merges through the queue declares no freeze.
+export const MARKER = 'Auto-Merged-By: test-runner';
+export const queueManifest = (lane = {}) => JSON.stringify({
+  schema: 1, kit: PINNED, checks: ['check'], codex_clean: 'no_blocking', hold_paths: [],
+  lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'hold', auto: ['**'] }, marker: MARKER, merge: 'queue', ...lane } },
+});
+const reply = (stdout, code = 0, stderr = '') => ({ stdout: Buffer.from(stdout), stderr: Buffer.from(stderr), code });
+
+/**
+ * The answer of the queue-state read for pull request `number` at `head`: not in the
+ * queue, never removed, the marker in the body and the settings of the queue route.
+ * `pull` edits the pull request, `repository` the settings.
+ */
+export const queueStateAnswer = ({ number = 7, head = SHAS.HEAD, pull = {}, repository = {} } = {}) => reply(JSON.stringify({
+  data: {
+    repository: {
+      squashMergeCommitTitle: 'PR_TITLE', squashMergeCommitMessage: 'PR_BODY', mergeQueue: { configuration: { mergeMethod: 'SQUASH' } }, ...repository,
+      pullRequest: {
+        id: `PR_node${number}`, number, headRefOid: head, body: `Does x.\n\n${MARKER}\n`, isInMergeQueue: false, mergeQueueEntry: null,
+        timelineItems: { nodes: [] }, ...pull,
+      },
+    },
+  },
+}));
+export const enqueuedAnswer = () => reply(JSON.stringify({ data: { enqueuePullRequest: { mergeQueueEntry: { state: 'QUEUED' } } } }));
+
+/** A `graphql` answerer for the fake world: the queue-state read and the enqueue, each from the request's variables. */
+export const queueGraphql = ({ state = () => queueStateAnswer(), enqueue = () => enqueuedAnswer() } = {}) => (body) => (
+  body.query.startsWith('mutation') ? enqueue(body.variables) : state(body.variables));

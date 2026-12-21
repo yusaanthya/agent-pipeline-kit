@@ -230,6 +230,10 @@ async function gather({ repo, prNumber, replay, manifestFile }, { gh, git, readF
     if (haltIssues.length > 0 || pulls.length > 0) limits.push('reopen-history-unknown');
   }
 
+  // 9. Merge queue: live, and only when the head's lane merges through the queue.
+  const lane = queue && parsedManifest.ok ? Object.values(parsedManifest.manifest.lanes).find((l) => l.kind === 'queue') : undefined;
+  if (!replay && lane?.merge === 'queue') input.mergeQueue = queueFacts(await gh.queueState(repo, prNumber, baseRef), prNumber, headSha);
+
   return {
     schema: 1,
     repo,
@@ -259,6 +263,40 @@ async function gather({ repo, prNumber, replay, manifestFile }, { gh, git, readF
     mergeMessage,
     mergeCommit,
     limits,
+  };
+}
+
+const stringOrNull = (value, what) => {
+  need(value === null || value === undefined || typeof value === 'string', `the API returned an invalid ${what}`);
+  return value ?? null;
+};
+
+// The merge-queue facts of a GraphQL answer; the pull request must be the one evaluated, at the same head.
+function queueFacts(answer, prNumber, headSha) {
+  const repository = answer?.data?.repository;
+  const pull = repository?.pullRequest;
+  need(typeof pull === 'object' && pull !== null, 'the API returned no merge-queue state for the pull request');
+  need(pull.number === prNumber, 'the API returned the merge-queue state of another pull request');
+  need(pull.headRefOid === headSha, 'the merge-queue state is of another head (the head moved)');
+  need(typeof pull.id === 'string' && pull.id !== '', 'the API returned no node id for the pull request');
+  need(typeof pull.isInMergeQueue === 'boolean', 'the API returned no merge-queue membership');
+  const nodes = pull.timelineItems?.nodes;
+  need(Array.isArray(nodes) && nodes.length <= 1, 'the API returned an invalid merge-queue timeline');
+  let removal = null;
+  if (nodes.length === 1) {
+    need(typeof nodes[0]?.createdAt === 'string' && !Number.isNaN(Date.parse(nodes[0].createdAt)), 'the API returned a merge-queue removal without a time');
+    removal = { createdAt: nodes[0].createdAt, reason: stringOrNull(nodes[0].reason, 'removal reason') };
+  }
+  const entry = pull.mergeQueueEntry ?? null;
+  return {
+    pullId: pull.id,
+    inQueue: pull.isInMergeQueue || entry !== null,
+    entryState: entry === null ? null : stringOrNull(entry.state, 'queue entry state'),
+    removal,
+    body: stringOrNull(pull.body, 'pull request body'),
+    squashTitle: stringOrNull(repository.squashMergeCommitTitle, 'squash title setting'),
+    squashMessage: stringOrNull(repository.squashMergeCommitMessage, 'squash message setting'),
+    mergeMethod: stringOrNull(repository.mergeQueue?.configuration?.mergeMethod, 'merge-queue method'),
   };
 }
 

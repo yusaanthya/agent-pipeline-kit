@@ -676,3 +676,92 @@ test('collectPick: a manifest whose lane is not a queue lane / only the manifest
   assert.deepEqual(await collectPick(queueOpts, deps(world)), { manifestText: caller });
   assert.equal(gitCalls(world).filter((c) => c.args[2] === 'fetch').length, 1);
 });
+
+// The merge-queue route: the facts are read in one GraphQL query, only for a live
+// pull request whose lane has "merge": "queue".
+const queueManifestText = (lane = {}) => JSON.stringify({
+  schema: 1, kit: 'a'.repeat(40), checks: ['check'], codex_clean: 'no_blocking', hold_paths: [],
+  lanes: { runner: { kind: 'queue', base: 'main', auto_merge: true, tier: { default: 'hold', auto: ['**'] }, marker: 'Auto-Merged-By: test-runner', merge: 'queue', ...lane } },
+});
+const trustKey = 'refs/agent-pipeline-kit/4242/trust:.agent-line/manifest.json';
+const queueAnswer = (pull = {}, repository = {}) => ({
+  stdout: Buffer.from(JSON.stringify({
+    data: {
+      repository: {
+        squashMergeCommitTitle: 'PR_TITLE', squashMergeCommitMessage: 'PR_BODY', mergeQueue: { configuration: { mergeMethod: 'SQUASH' } }, ...repository,
+        pullRequest: {
+          id: 'PR_node7', number: 7, headRefOid: SHAS.HEAD, body: 'x\r\nAuto-Merged-By: test-runner', isInMergeQueue: false, mergeQueueEntry: null,
+          timelineItems: { nodes: [{ createdAt: '2026-12-21T20:31:24Z', reason: 'failed_checks' }] }, ...pull,
+        },
+      },
+    },
+  })),
+  stderr: Buffer.alloc(0),
+  code: 0,
+});
+const graphqlCalls = (world) => world.calls.filter((c) => c.cmd === 'gh' && c.args.includes('graphql'));
+
+test('collect Q1: a queue-route lane reads the merge-queue facts in one GraphQL query of this pull request and base', async () => {
+  const world = makeWorld({ blobs: { [trustKey]: queueManifestText() }, graphql: () => queueAnswer() });
+  const input = await collect(opts(), deps(world));
+  assert.deepEqual(input.mergeQueue, {
+    pullId: 'PR_node7', inQueue: false, entryState: null, removal: { createdAt: '2026-12-21T20:31:24Z', reason: 'failed_checks' },
+    body: 'x\r\nAuto-Merged-By: test-runner', squashTitle: 'PR_TITLE', squashMessage: 'PR_BODY', mergeMethod: 'SQUASH',
+  });
+  const calls = graphqlCalls(world);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(calls[0].options.input).variables, { owner: 'owner', name: 'repo', number: 7, base: 'main' });
+  assert.match(JSON.parse(calls[0].options.input).query, /^query\(/);
+  // Every other GitHub call is a GET.
+  for (const call of world.calls.filter((c) => c.cmd === 'gh' && !c.args.includes('graphql'))) assert.deepEqual(call.args.slice(0, 3), ['api', '--method', 'GET']);
+});
+
+test('collect Q2: in the queue, without a removal, without a body and without a merge queue on the base', async () => {
+  const world = makeWorld({
+    blobs: { [trustKey]: queueManifestText() },
+    graphql: () => queueAnswer({ isInMergeQueue: true, mergeQueueEntry: { state: 'QUEUED' }, timelineItems: { nodes: [] }, body: null }, { mergeQueue: null }),
+  });
+  const facts = (await collect(opts(), deps(world))).mergeQueue;
+  assert.equal(facts.inQueue, true);
+  assert.equal(facts.entryState, 'QUEUED');
+  assert.equal(facts.removal, null);
+  assert.equal(facts.body, null);
+  assert.equal(facts.mergeMethod, null);
+});
+
+test('collect Q3: a lane without the field, a direct lane, a non-queue head and a replay make no GraphQL call', async () => {
+  const cases = [
+    [{}, opts()],
+    [{ blobs: { [trustKey]: queueManifestText({ merge: 'direct' }) } }, opts()],
+    [{ blobs: { [trustKey]: queueManifestText() }, pr: { head: { sha: SHAS.HEAD, ref: 'feature/x', repo: { full_name: 'owner/repo' } } } }, opts()],
+    [{ blobs: { [trustKey]: queueManifestText(), [`${SHAS.TRUST}:.agent-line/manifest.json`]: queueManifestText() }, pr: mergedPr() }, opts({ replay: true })],
+  ];
+  for (const [over, options] of cases) {
+    const world = makeWorld({ ...over, graphql: () => assert.fail('no GraphQL call') });
+    const input = await collect(options, deps(world));
+    assert.equal('mergeQueue' in input, false);
+    assert.equal(graphqlCalls(world).length, 0);
+  }
+});
+
+test('collect Q4: an answer of another pull request or head, or an incomplete one, throws and leaves no ref', async () => {
+  for (const [pull, pattern] of [
+    [{ number: 8 }, /another pull request/],
+    [{ headRefOid: 'd'.repeat(40) }, /head moved/],
+    [{ id: '' }, /node id/],
+    [{ isInMergeQueue: null }, /membership/],
+    [{ timelineItems: null }, /timeline/],
+    [{ timelineItems: { nodes: [{ reason: 'manual' }] } }, /without a time/],
+    [{ timelineItems: { nodes: [{ createdAt: '2026-12-21T20:31:24Z', reason: 5 }] } }, /removal reason/],
+    [{ body: 5 }, /body/],
+  ]) {
+    const world = makeWorld({ blobs: { [trustKey]: queueManifestText() }, graphql: () => queueAnswer(pull) });
+    await assert.rejects(collect(opts(), deps(world)), pattern, JSON.stringify(pull));
+    const deletes = gitCalls(world).filter((c) => c.args[2] === 'update-ref');
+    assert.equal(deletes.length, 3);
+  }
+  const missing = makeWorld({ blobs: { [trustKey]: queueManifestText() }, graphql: () => ({ stdout: Buffer.from('{"data":{"repository":{"pullRequest":null}}}'), stderr: Buffer.alloc(0), code: 0 }) });
+  await assert.rejects(collect(opts(), deps(missing)), /no merge-queue state/);
+  const failed = makeWorld({ blobs: { [trustKey]: queueManifestText() }, graphql: () => ({ stdout: Buffer.alloc(0), stderr: Buffer.from('gh: Could not resolve'), code: 1 }) });
+  await assert.rejects(collect(opts(), deps(failed)), /queue state failed \(exit 1\): gh: Could not resolve/);
+});

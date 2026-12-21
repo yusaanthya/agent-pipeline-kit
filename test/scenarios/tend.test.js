@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRun } from '../support/baseline.js';
 import { SHAS } from '../support/fake-world.js';
-import { headOf, listedPull, REPO, tend, trustManifestKey } from '../support/scenario.js';
+import {
+  headOf, listedPull, queueGraphql, queueManifest, queueStateAnswer, REPO, tend, trustManifestKey,
+} from '../support/scenario.js';
 
 const PINNED = 'a'.repeat(40);
 const codes = (reasons) => reasons.map((r) => r.code);
@@ -149,3 +151,41 @@ for (const [name, argv] of [
     assert.equal(world.calls.length, 0);
   });
 }
+
+// The merge-queue route: each pull request's queue state, by its number.
+const queueStates = (byNumber) => queueGraphql({
+  state: ({ number }) => queueStateAnswer({ number, head: headOf(number), pull: byNumber[number] ?? {} }),
+  enqueue: () => assert.fail('tend writes nothing'),
+});
+const removedFor = (reason) => ({ timelineItems: { nodes: [{ createdAt: '2026-12-21T20:31:24Z', reason }] } });
+
+test('tend, queue route: a pull request in the merge queue is skipped with wait:queue / the next one merges', async () => {
+  const pulls = [listedPull(3, 'a', { created_at: '2026-11-01T00:00:00Z' }), listedPull(4, 'b', { created_at: '2026-11-02T00:00:00Z' })];
+  const { code, result } = await tend(pulls, {
+    blobs: { [trustManifestKey]: queueManifest() },
+    graphql: queueStates({ 3: { isInMergeQueue: true, mergeQueueEntry: { state: 'QUEUED' } } }),
+  });
+  assert.equal(code, 0);
+  assert.equal(result.action, 'merge');
+  assert.equal(result.pr, 4);
+  assert.deepEqual(result.skipped, [{ pr: 3, verdict: 'wait:queue', reasons: [{ verdict: 'wait:queue', code: 'in-merge-queue', detail: 'QUEUED' }] }]);
+});
+
+test('tend, queue route: removed for failed checks / update when the head is behind the base, skipped as held when it is not', async () => {
+  const over = { blobs: { [trustManifestKey]: queueManifest() }, graphql: queueStates({ 3: removedFor('failed_checks') }) };
+  const behind = await tend([listedPull(3, 'a')], { ...over, ancestor: { [SHAS.BASE]: 1 } });
+  assert.equal(behind.result.action, 'update');
+  assert.deepEqual(codes(behind.result.reasons), ['queue-failed']);
+  const current = await tend([listedPull(3, 'a')], over);
+  assert.equal(current.result.action, 'none');
+  assert.deepEqual(current.result.skipped.map((s) => [s.pr, s.verdict, codes(s.reasons)]), [[3, 'hold:owner', ['queue-failed']]]);
+});
+
+test('tend, queue route: removed by hand / skipped as held; behind the base alone / merge, not update', async () => {
+  const over = { blobs: { [trustManifestKey]: queueManifest() } };
+  const manual = await tend([listedPull(3, 'a')], { ...over, graphql: queueStates({ 3: removedFor('manual') }) });
+  assert.deepEqual(manual.result.skipped.map((s) => [s.verdict, codes(s.reasons)]), [['hold:owner', ['queue-dequeued']]]);
+  const behind = await tend([listedPull(3, 'a')], { ...over, graphql: queueStates({}), ancestor: { [SHAS.BASE]: 1 } });
+  assert.equal(behind.result.action, 'merge');
+  assert.equal(behind.result.verdict, 'merge');
+});

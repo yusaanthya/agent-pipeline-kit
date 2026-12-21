@@ -595,3 +595,102 @@ test('no reason of a content rule carries file text', () => {
   assert.deepEqual(result.reasons.map((r) => r.code), ['rule-line-change']);
   assert.ok(!JSON.stringify(result).includes('SECRET-TEXT'));
 });
+
+// The merge-queue route: a lane with "merge": "queue". The head's check run started at
+// 09:00; a removal at 10:00 is of this head, a removal at 08:00 came before a push.
+const queued = (facts = {}) => (input) => {
+  editManifest(input, (m) => { m.lanes.runner.merge = 'queue'; });
+  input.mergeQueue = {
+    pullId: 'PR_node7', inQueue: false, entryState: null, removal: null, body: 'Auto-Merged-By: test-runner',
+    squashTitle: 'PR_TITLE', squashMessage: 'PR_BODY', mergeMethod: 'SQUASH', ...facts,
+  };
+};
+const removed = (reason, createdAt = '2026-11-10T10:00:00Z') => ({ removal: { createdAt, reason } });
+const queueRows = [
+  ['Q1', 'not queued, never removed', queued(), 'merge', []],
+  ['Q2', 'in the merge queue', queued({ inQueue: true, entryState: 'AWAITING_CHECKS' }), 'wait:queue', ['in-merge-queue']],
+  ['Q2b', 'in the queue again after a failed run', queued({ inQueue: true, entryState: 'QUEUED', ...removed('failed_checks') }), 'wait:queue', ['in-merge-queue']],
+  ['Q2c', 'membership unreadable counts as in the queue', queued({ inQueue: null }), 'wait:queue', ['in-merge-queue']],
+  ['Q3', 'removed for failed checks, no push since, base an ancestor', queued(removed('failed_checks')), 'hold:owner', ['queue-failed']],
+  ['Q4', 'removed for failed checks, no push since, base not an ancestor', (i) => { queued(removed('failed_checks'))(i); i.baseIsAncestor = false; }, 'update:base', ['queue-failed']],
+  ['Q5', 'removed by hand, no push since', queued(removed('manual')), 'hold:owner', ['queue-dequeued']],
+  ['Q5b', 'removed for a reason the kit does not know', queued(removed('something_new')), 'hold:owner', ['queue-dequeued']],
+  ['Q5c', 'removed without a reason', queued(removed(null)), 'hold:owner', ['queue-dequeued']],
+  ['Q6', 'removed for failed checks before the head was pushed', queued(removed('failed_checks', '2026-11-10T08:00:00Z')), 'merge', []],
+  ['Q6b', 'removed by hand before the head was pushed', queued(removed('manual', '2026-11-10T08:00:00Z')), 'merge', []],
+  ['Q6c', 'removed at the minute the head check started counts as this head', queued(removed('manual', '2026-11-10T09:00:00Z')), 'hold:owner', ['queue-dequeued']],
+  ['Q7', 'the latest removal is the merge', queued(removed('merged')), 'merge', []],
+  ['Q8', 'removed, and the head has no check run yet', (i) => { queued(removed('failed_checks'))(i); i.checkRuns = []; }, 'wait:ci', ['check-missing']],
+  ['Q8b', 'removed, a check start time is unreadable', (i) => { queued(removed('failed_checks', '2026-11-10T08:00:00Z'))(i); i.checkRuns = [checkRun({ started_at: null })]; }, 'hold:owner', ['queue-failed']],
+  ['Q8c', 'removed, only another app ran checks before', (i) => {
+    queued(removed('manual'))(i);
+    i.checkRuns = [checkRun(), checkRun({ id: 101, name: 'other', app: { slug: 'some-app' }, started_at: '2026-11-10T08:00:00Z' })];
+    i.checkRuns[0].started_at = '2026-11-10T11:00:00Z';
+  }, 'merge', []],
+  ['Q9', 'base not an ancestor alone is no reason', (i) => { queued()(i); i.baseIsAncestor = false; }, 'merge', []],
+  ['Q10', 'not mergeable, base not an ancestor', (i) => { queued()(i); i.baseIsAncestor = false; i.pr.mergeable = false; }, 'update:base', ['base-not-ancestor']],
+  ['Q11', 'not mergeable, base an ancestor', (i) => { queued()(i); i.pr.mergeable = false; }, 'blocked:not-mergeable', ['not-mergeable']],
+  ['Q12', 'the merge-queue facts were not collected', (i) => { queued()(i); delete i.mergeQueue; }, 'blocked:input', ['queue-state-missing']],
+  ['Q13', 'in the queue and held for the owner: the hold wins', (i) => { queued({ inQueue: true })(i); i.pr.draft = true; }, 'hold:owner', ['draft', 'in-merge-queue']],
+  ['Q14', 'in the queue with a failed check: wait, not fix', (i) => { queued({ inQueue: true })(i); i.checkRuns = [checkRun({ conclusion: 'failure' })]; }, 'wait:queue', ['in-merge-queue', 'check-failed']],
+];
+for (const [id, name, change, verdict, codes] of queueRows) {
+  test(`verdict ${id}: queue route, ${name}`, () => {
+    const input = baseline();
+    change(input);
+    const result = evaluate(input);
+    assert.equal(result.verdict, verdict);
+    assert.deepEqual(result.reasons.map((r) => r.code), codes);
+    if (verdict === 'merge') {
+      assert.deepEqual(result.merge, { route: 'queue', expectedHeadSha: SHA, marker: 'Auto-Merged-By: test-runner' });
+    } else {
+      assert.equal(result.merge, null);
+    }
+  });
+}
+
+test('verdict Q: the queue reasons carry the entry state or the removal', () => {
+  const inQueue = baseline();
+  queued({ inQueue: true, entryState: 'MERGEABLE' })(inQueue);
+  assert.deepEqual(evaluate(inQueue).reasons, [{ verdict: 'wait:queue', code: 'in-merge-queue', detail: 'MERGEABLE' }]);
+  const noState = baseline();
+  queued({ inQueue: true })(noState);
+  assert.deepEqual(evaluate(noState).reasons, [{ verdict: 'wait:queue', code: 'in-merge-queue' }]);
+  const failed = baseline();
+  queued(removed('failed_checks'))(failed);
+  assert.deepEqual(evaluate(failed).reasons, [{ verdict: 'hold:owner', code: 'queue-failed', detail: 'failed_checks at 2026-11-10T10:00:00Z' }]);
+});
+
+test('verdict Q: the fix-round cap is not judged while the pull request is in the queue', () => {
+  const input = baseline();
+  queued({ inQueue: true })(input);
+  editManifest(input, (m) => { m.lanes.runner.max_fix_rounds = 1; });
+  input.firstParentLog = 'Review-fix-round: 1\n';
+  input.checkRuns = [checkRun({ conclusion: 'failure' })];
+  assert.deepEqual(evaluate(input).reasons.map((r) => r.code), ['in-merge-queue', 'check-failed']);
+});
+
+test('verdict Q: replay on the queue route reads no queue facts and a stale base is no reason', () => {
+  const input = baseline();
+  queued({ inQueue: true, ...removed('failed_checks') })(input);
+  input.asOf = '2026-11-10T12:00:00Z';
+  input.pr.state = 'closed';
+  input.pr.merged = true;
+  input.pr.mergeable = null;
+  input.baseIsAncestor = false;
+  const result = evaluate(input);
+  assert.equal(result.verdict, 'merge');
+  assert.deepEqual(result.merge, { route: 'queue', expectedHeadSha: SHA, marker: 'Auto-Merged-By: test-runner' });
+});
+
+test('verdict Q: "merge": "direct" is the lane without the field, queue facts or not', () => {
+  for (const change of [() => {}, (i) => { i.baseIsAncestor = false; }, (i) => { i.pr.mergeable = false; i.baseIsAncestor = false; }]) {
+    const plain = baseline();
+    change(plain);
+    const direct = baseline();
+    change(direct);
+    editManifest(direct, (m) => { m.lanes.runner.merge = 'direct'; });
+    direct.mergeQueue = { inQueue: true };
+    assert.deepEqual(evaluate(direct), evaluate(plain));
+  }
+});

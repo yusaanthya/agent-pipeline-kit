@@ -32,10 +32,23 @@ import { readCodexState, codexReason } from './codex.js';
  *           live: the open issues carrying HALT_LABEL; replay: those carrying it now, any state
  * @property {{number: number, headRef: string, headRepo: string, baseRef: string, createdAt: string, closedAt: string|null}[]} pulls
  *           live: open pull requests; replay: candidates for the freeze, any state
+ * @property {MergeQueueFacts} [mergeQueue] live only, present exactly when the head's lane merges through the merge queue
  * @property {string|null} [firstParentLog] output of `git log --first-parent --format=%B <merge base>..<head>`; read only when a lane sets max_fix_rounds; missing means no count
  * @property {string|null} mergeMessage    replay only: the merge commit's message, for the CLI output; null for live
  * @property {string|null} [mergeCommit]   replay only: the merge commit's SHA, for the CLI output; the core does not read it
  * @property {string[]} limits             facts the collector could not establish as of asOf
+ */
+
+/**
+ * @typedef {object} MergeQueueFacts       GitHub GraphQL, read in one query after the REST pull request
+ * @property {string} pullId               the pull request's node id, for the enqueue
+ * @property {boolean} inQueue
+ * @property {string|null} entryState      the queue entry's state while in the queue
+ * @property {{createdAt: string, reason: string|null}|null} removal the latest removal from the queue
+ * @property {string|null} body            the pull request body
+ * @property {string|null} squashTitle     the repository's squash_merge_commit_title
+ * @property {string|null} squashMessage   the repository's squash_merge_commit_message
+ * @property {string|null} mergeMethod     the merge method of the base branch's merge queue; null without a queue
  */
 
 /**
@@ -78,8 +91,8 @@ import { readCodexState, codexReason } from './codex.js';
  * @property {string|null} lane
  * @property {string} headSha
  * @property {Reason[]} reasons            every failed condition, sorted by VERDICT_ORDER, stable within a class
- * @property {{method: 'squash', expectedHeadSha: string, commitMessage: string}|null} merge
- *                                         non-null only when verdict is 'merge'
+ * @property {{method: 'squash', expectedHeadSha: string, commitMessage: string}|{route: 'queue', expectedHeadSha: string, marker: string}|null} merge
+ *                                         non-null only when verdict is 'merge'; the second form on a lane with "merge": "queue"
  * @property {{state: string, code: string|null}} codex
  * @property {string[]} limits             input.limits plus the core's own (for example 'codex-edited-after-merge')
  */
@@ -162,6 +175,42 @@ function changeSetReasons(manifest, lane, reportId, files, contents) {
   return reasons;
 }
 
+// The merge parameters of a `merge` verdict, by the lane's route.
+const mergeOf = (lane, headSha) => (lane.merge === 'queue'
+  ? { route: 'queue', expectedHeadSha: headSha, marker: lane.marker }
+  : { method: 'squash', expectedHeadSha: headSha, commitMessage: lane.marker });
+
+// Whether the latest removal from the merge queue was of the current head: some check
+// run of the Actions app on the head started no later than the removal. A head pushed
+// after the removal has only later runs; a queued head had passing checks before it was
+// queued. An unreadable time counts as earlier: it can only stop a merge, never enable one.
+function removalOfHead(removal, checkRuns) {
+  const removedAt = timeOf(removal.createdAt);
+  if (Number.isNaN(removedAt)) return true;
+  return (checkRuns ?? []).some((run) => run.app?.slug === ACTIONS_APP_SLUG && !(timeOf(run.started_at) > removedAt));
+}
+
+/**
+ * The merge-queue conditions of a live pull request on a lane that merges through the queue.
+ * @param {MergeQueueFacts|undefined} queue
+ * @param {object[]} checkRuns
+ * @param {boolean} baseIsAncestor
+ * @returns {Reason[]}
+ */
+function queueReasons(queue, checkRuns, baseIsAncestor) {
+  if (typeof queue !== 'object' || queue === null) return [{ verdict: 'blocked:input', code: 'queue-state-missing' }];
+  if (queue.inQueue !== false) {
+    return [typeof queue.entryState === 'string'
+      ? { verdict: 'wait:queue', code: 'in-merge-queue', detail: queue.entryState }
+      : { verdict: 'wait:queue', code: 'in-merge-queue' }];
+  }
+  const removal = queue.removal;
+  if (removal === null || removal === undefined || removal.reason === 'merged' || !removalOfHead(removal, checkRuns)) return [];
+  const detail = `${removal.reason ?? 'unknown'} at ${removal.createdAt}`;
+  if (removal.reason !== 'failed_checks') return [{ verdict: 'hold:owner', code: 'queue-dequeued', detail }];
+  return [{ verdict: baseIsAncestor ? 'hold:owner' : 'update:base', code: 'queue-failed', detail }];
+}
+
 /**
  * @param {GateInput} input
  * @returns {Verdict}
@@ -184,9 +233,7 @@ export function evaluate(input) {
       lane,
       headSha: pr.headSha,
       reasons: sorted,
-      merge: verdict === 'merge'
-        ? { method: 'squash', expectedHeadSha: pr.headSha, commitMessage: manifest.lanes[lane].marker }
-        : null,
+      merge: verdict === 'merge' ? mergeOf(manifest.lanes[lane], pr.headSha) : null,
       codex: codexState ? { state: codexState.state, code: codexState.code } : { state: 'not-evaluated', code: null },
       limits,
     };
@@ -279,11 +326,18 @@ export function evaluate(input) {
   if (codexState.editedAfterAsOf) limits.push('codex-edited-after-merge');
   const codex = codexReason(codexState);
   if (codex !== null) add(codex.verdict, codex.code, codex.detail);
-  // Ancestry and mergeability.
-  if (!input.baseIsAncestor) add('update:base', 'base-not-ancestor');
+  // Ancestry and mergeability. The merge queue builds a pull request on top of the
+  // base itself, so on a lane that merges through it a stale base alone is no reason.
+  const queueRoute = lane !== null && lane.merge === 'queue';
+  if (!input.baseIsAncestor && (!queueRoute || (!replay && pr.mergeable === false))) add('update:base', 'base-not-ancestor');
   if (!replay) {
     if (pr.mergeable === false && input.baseIsAncestor) add('blocked:not-mergeable', 'not-mergeable');
     else if (pr.mergeable !== true && pr.mergeable !== false) add('wait:mergeable', 'mergeable-unknown');
+  }
+
+  // Merge queue: live only, on a lane that merges through it.
+  if (queueRoute && !replay) {
+    for (const reason of queueReasons(input.mergeQueue, input.checkRuns, input.baseIsAncestor)) add(reason.verdict, reason.code, reason.detail);
   }
 
   // Owner signals.

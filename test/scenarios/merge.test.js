@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { main } from '../../src/cli.js';
 import { SHAS } from '../support/fake-world.js';
-import { codexCleanOn, merge, mergeArgv, REPO, trustManifestKey } from '../support/scenario.js';
+import {
+  codexCleanOn, enqueuedAnswer, MARKER, merge, mergeArgv, queueGraphql, queueManifest, queueStateAnswer, REPO, trustManifestKey,
+} from '../support/scenario.js';
 
 const MERGE_COMMIT = SHAS.MERGE_COMMIT;
 const answer = (stdout, code = 0, stderr = '') => ({ stdout: Buffer.from(stdout), stderr: Buffer.from(stderr), code });
@@ -226,4 +228,128 @@ test('merge: the hold, wait, fix and blocked verdicts of the gate / the command 
     assert.equal(result.verdict, verdict);
     assert.equal(result.merged, false);
   }
+});
+
+// The merge-queue route: a lane with "merge": "queue" enqueues instead of merging.
+const graphqlOf = (world) => world.calls.filter((c) => c.cmd === 'gh' && c.args.includes('graphql')).map((c) => JSON.parse(c.options.input));
+const enqueuesOf = (world) => graphqlOf(world).filter((body) => body.query.startsWith('mutation'));
+const viaQueue = (over = {}) => merge({ blobs: { [trustManifestKey]: queueManifest() }, graphql: queueGraphql(), ...over });
+
+test('merge, queue route: clean pull request with the marker in the body / one enqueue at the evaluated head / queued: true, exit 0, no PUT', async () => {
+  const { code, result, puts, world } = await viaQueue();
+  assert.equal(code, 0);
+  assert.equal(puts.length, 0);
+  const enqueues = enqueuesOf(world);
+  assert.equal(enqueues.length, 1);
+  assert.deepEqual(enqueues[0].variables, { pullRequestId: 'PR_node7', expectedHeadOid: SHAS.HEAD });
+  assert.equal(result.verdict, 'merge');
+  assert.deepEqual(result.merge, { route: 'queue', expectedHeadSha: SHAS.HEAD, marker: MARKER });
+  assert.equal(result.merged, false);
+  assert.equal(result.queued, true);
+  assert.equal(result.reason, undefined);
+  assert.deepEqual(Object.keys(result), ['verdict', 'lane', 'headSha', 'reasons', 'merge', 'codex', 'limits', 'kit', 'merged', 'queued']);
+  // Besides the enqueue, the only POST is the GraphQL read of the queue state.
+  assert.equal(graphqlOf(world).length, 2);
+  for (const call of world.calls.filter((c) => c.cmd === 'gh' && !c.args.includes('graphql'))) assert.deepEqual(call.args.slice(0, 3), ['api', '--method', 'GET']);
+});
+
+test('merge, queue route: the marker line ends in a carriage return / it counts / queued', async () => {
+  const state = () => queueStateAnswer({ pull: { body: `Does x.\r\n\r\n${MARKER}\r\n` } });
+  const { code, result } = await viaQueue({ graphql: queueGraphql({ state }) });
+  assert.equal(code, 0);
+  assert.equal(result.queued, true);
+});
+
+test('merge, queue route: no body line equals the marker / no write, marker-missing, exit 1', async () => {
+  for (const body of [null, '', 'Does x.', `x ${MARKER}`, `${MARKER} extra`, ` ${MARKER}`, 'Auto-Merged-By: someone-else', MARKER.toLowerCase()]) {
+    const { code, result, world, puts } = await viaQueue({ graphql: queueGraphql({ state: () => queueStateAnswer({ pull: { body } }) }) });
+    assert.equal(code, 1, String(body));
+    assert.equal(puts.length, 0);
+    assert.equal(enqueuesOf(world).length, 0, String(body));
+    assert.equal(result.verdict, 'merge');
+    assert.equal(result.merged, false);
+    assert.equal(result.queued, undefined);
+    assert.equal(result.reason, 'marker-missing');
+    assert.match(result.detail, /Auto-Merged-By: test-runner/);
+  }
+});
+
+test('merge, queue route: the squash settings or the queue method are not PR_TITLE, PR_BODY and SQUASH / no write, squash-settings, exit 1', async () => {
+  for (const repository of [
+    { squashMergeCommitTitle: 'COMMIT_OR_PR_TITLE' }, { squashMergeCommitMessage: 'COMMIT_MESSAGES' }, { squashMergeCommitMessage: 'BLANK' },
+    { mergeQueue: { configuration: { mergeMethod: 'MERGE' } } }, { mergeQueue: null }, { squashMergeCommitTitle: null },
+  ]) {
+    const { code, result, world } = await viaQueue({ graphql: queueGraphql({ state: () => queueStateAnswer({ repository }) }) });
+    assert.equal(code, 1, JSON.stringify(repository));
+    assert.equal(enqueuesOf(world).length, 0);
+    assert.equal(result.merged, false);
+    assert.equal(result.reason, 'squash-settings', JSON.stringify(repository));
+  }
+});
+
+test('merge, queue route: the marker is missing and the settings are wrong / the marker is reported first', async () => {
+  const state = () => queueStateAnswer({ pull: { body: null }, repository: { squashMergeCommitMessage: 'BLANK' } });
+  const { result } = await viaQueue({ graphql: queueGraphql({ state }) });
+  assert.equal(result.reason, 'marker-missing');
+});
+
+test('merge, queue route: GitHub refuses the enqueue / merge-failed with its message, exit 1, no retry', async () => {
+  const enqueue = () => ({ stdout: Buffer.from('{"errors":[]}'), stderr: Buffer.from('gh: expected head oid does not match the current head oid'), code: 1 });
+  const { code, result, world } = await viaQueue({ graphql: queueGraphql({ enqueue }) });
+  assert.equal(code, 1);
+  assert.equal(enqueuesOf(world).length, 1);
+  assert.equal(result.merged, false);
+  assert.equal(result.queued, undefined);
+  assert.equal(result.reason, 'merge-failed');
+  assert.match(result.detail, /expected head oid does not match the current head oid/);
+});
+
+test('merge, queue route: gh exits 0 without a queue entry, or the transport cannot start / merge-failed, exit 1', async () => {
+  for (const stdout of ['{"data":{"enqueuePullRequest":{"mergeQueueEntry":null}}}', '{"data":null,"errors":[{"message":"x"}]}', '{"data":{"enqueuePullRequest":{"mergeQueueEntry":{}}},"errors":[]}', 'null', '[]', 'not json']) {
+    const enqueue = () => ({ stdout: Buffer.from(stdout), stderr: Buffer.alloc(0), code: 0 });
+    const { code, result, world } = await viaQueue({ graphql: queueGraphql({ enqueue }) });
+    assert.equal(code, 1, stdout);
+    assert.equal(enqueuesOf(world).length, 1, stdout);
+    assert.equal(result.reason, 'merge-failed', stdout);
+    assert.equal(typeof result.detail, 'string');
+  }
+  const thrown = await viaQueue({ graphql: queueGraphql({ enqueue: () => { throw new Error('gh failed: timed out'); } }) });
+  assert.equal(thrown.code, 1);
+  assert.equal(thrown.result.reason, 'merge-failed');
+  assert.match(thrown.result.detail, /timed out/);
+});
+
+test('merge, queue route: in the queue already, or removed for failed checks / no write, the verdict says why', async () => {
+  const inQueue = () => queueStateAnswer({ pull: { isInMergeQueue: true, mergeQueueEntry: { state: 'AWAITING_CHECKS' } } });
+  const failed = () => queueStateAnswer({ pull: { timelineItems: { nodes: [{ createdAt: '2026-12-21T20:31:24Z', reason: 'failed_checks' }] } } });
+  for (const [state, verdict, code] of [[inQueue, 'wait:queue', 'in-merge-queue'], [failed, 'hold:owner', 'queue-failed']]) {
+    const { code: exit, result, world } = await viaQueue({ graphql: queueGraphql({ state, enqueue: () => assert.fail('no enqueue') }) });
+    assert.equal(exit, 1);
+    assert.equal(enqueuesOf(world).length, 0);
+    assert.equal(result.verdict, verdict);
+    assert.deepEqual(codes(result), [code]);
+  }
+});
+
+test('merge, queue route: the kit is not the pinned commit / no write, kit-mismatch before the marker is read', async () => {
+  const { code, result, world } = await viaQueue({ refs: { HEAD: 'b'.repeat(40) }, graphql: queueGraphql({ state: () => queueStateAnswer({ pull: { body: null } }) }) });
+  assert.equal(code, 1);
+  assert.equal(enqueuesOf(world).length, 0);
+  assert.equal(result.reason, 'kit-mismatch');
+});
+
+test('merge, queue route: the head is behind the base / the queue builds it on the base / queued', async () => {
+  const { code, result } = await viaQueue({ ancestor: { [SHAS.BASE]: 1 } });
+  assert.equal(code, 0);
+  assert.equal(result.queued, true);
+});
+
+test('merge, direct lane: "merge": "direct" / the same PUT and no GraphQL call', async () => {
+  const direct = JSON.stringify({ ...JSON.parse(queueManifest()), lanes: { runner: { ...JSON.parse(queueManifest()).lanes.runner, merge: 'direct' } } });
+  const { code, result, puts, world } = await merge({ blobs: { [trustManifestKey]: direct }, graphql: () => assert.fail('no GraphQL call') });
+  assert.equal(code, 0);
+  assert.equal(puts.length, 1);
+  assert.equal(graphqlOf(world).length, 0);
+  assert.deepEqual(result.merge, { method: 'squash', expectedHeadSha: SHAS.HEAD, commitMessage: MARKER });
+  assert.equal(result.merged, true);
 });

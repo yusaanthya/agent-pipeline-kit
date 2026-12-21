@@ -92,6 +92,10 @@ export function makeWorld(over = {}) {
       // The merge write: `over.merge` is the canned answer, a `run` result (default: merged).
       return over.merge ?? reply(JSON.stringify({ sha: MERGE_COMMIT, merged: true, message: 'Pull Request successfully merged' }));
     }
+    if (cmd === 'gh' && args.includes('graphql')) {
+      // GraphQL: `over.graphql` answers the parsed request body with a `run` result.
+      return over.graphql ? over.graphql(JSON.parse(options.input)) : reply('', 1, 'gh: this world has no GraphQL answer');
+    }
     if (cmd === 'gh') {
       const full = args[args.length - 1];
       const [path, query] = full.split('?');

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeGithub } from '../../src/collect/github.js';
+import { ENQUEUE_MUTATION, makeGithub, QUEUE_STATE_QUERY } from '../../src/collect/github.js';
 
 const reply = (stdout, code = 0, stderr = '') => ({ stdout: Buffer.from(stdout), stderr: Buffer.from(stderr), code });
 const recorder = (answer) => {
@@ -47,4 +47,53 @@ test('github: get is unchanged and still refuses a path outside /repos/', async 
   await makeGithub(r.run).get('/repos/owner/repo');
   assert.deepEqual(r.calls[0].args, ['api', '--method', 'GET', '-H', 'Accept: application/vnd.github+json', '/repos/owner/repo']);
   assert.equal(r.calls[0].options.input, undefined);
+});
+
+test('github: queueState sends one fixed GraphQL query with the values as variables on standard input', async () => {
+  const r = recorder(reply('{"data":{}}'));
+  const answer = await makeGithub(r.run).queueState('owner/repo', 7, 'main');
+  assert.deepEqual(answer, { data: {} });
+  assert.equal(r.calls.length, 1);
+  const [{ cmd, args, options }] = r.calls;
+  assert.equal(cmd, 'gh');
+  assert.deepEqual(args, ['api', '--method', 'POST', '-H', 'Accept: application/vnd.github+json', '-H', 'Content-Type: application/json', 'graphql', '--input', '-']);
+  const sent = JSON.parse(options.input);
+  assert.equal(sent.query, QUEUE_STATE_QUERY);
+  assert.match(sent.query, /^query\(/);
+  assert.deepEqual(sent.variables, { owner: 'owner', name: 'repo', number: 7, base: 'main' });
+});
+
+test('github: enqueuePull sends the one fixed mutation with the node id and the head SHA as variables', async () => {
+  const r = recorder(reply('{"data":{"enqueuePullRequest":{"mergeQueueEntry":{"state":"QUEUED"}}}}'));
+  const answer = await makeGithub(r.run).enqueuePull('owner/repo', 7, { pullId: 'PR_kwDO_x-1=', sha: 'a'.repeat(40) });
+  assert.deepEqual(answer, { data: { enqueuePullRequest: { mergeQueueEntry: { state: 'QUEUED' } } } });
+  assert.equal(r.calls.length, 1);
+  const [{ args, options }] = r.calls;
+  assert.deepEqual(args, ['api', '--method', 'POST', '-H', 'Accept: application/vnd.github+json', '-H', 'Content-Type: application/json', 'graphql', '--input', '-']);
+  const sent = JSON.parse(options.input);
+  assert.equal(sent.query, ENQUEUE_MUTATION);
+  assert.deepEqual(sent.variables, { pullRequestId: 'PR_kwDO_x-1=', expectedHeadOid: 'a'.repeat(40) });
+});
+
+test('github: enqueuePull and queueState refuse an unexpected repository, number, node id, head or branch before any call', async () => {
+  const r = recorder(reply('{}'));
+  const gh = makeGithub(r.run);
+  const ok = { pullId: 'PR_x', sha: 'a'.repeat(40) };
+  for (const [repo, number, extra] of [
+    ['owner/..', 7, {}], ['owner', 7, {}], ['owner/repo/x', 7, {}], ['owner/repo', 0, {}], ['owner/repo', '7', {}],
+    ['owner/repo', 7, { pullId: 'PR x' }], ['owner/repo', 7, { pullId: '"}) { x }' }], ['owner/repo', 7, { pullId: '' }], ['owner/repo', 7, { pullId: undefined }],
+    ['owner/repo', 7, { sha: 'A'.repeat(40) }], ['owner/repo', 7, { sha: 'a'.repeat(39) }], ['owner/repo', 7, { sha: undefined }],
+  ]) {
+    await assert.rejects(gh.enqueuePull(repo, number, { ...ok, ...extra }), /refusing/, `${repo} ${number} ${JSON.stringify(extra)}`);
+  }
+  for (const [repo, number, base] of [['owner/..', 7, 'main'], ['owner/repo', -1, 'main'], ['owner/repo', 7, ''], ['owner/repo', 7, undefined]]) {
+    await assert.rejects(gh.queueState(repo, number, base), /refusing/, `${repo} ${number} ${base}`);
+  }
+  assert.equal(r.calls.length, 0);
+});
+
+test('github: a GraphQL failure throws with GitHub\'s message; an answer that is not JSON throws', async () => {
+  const refused = reply('{"errors":[{"message":"expected head oid does not match the current head oid"}]}', 1, 'gh: expected head oid does not match the current head oid');
+  await assert.rejects(makeGithub(recorder(refused).run).enqueuePull('owner/repo', 7, { pullId: 'PR_x', sha: 'a'.repeat(40) }), /enqueue failed \(exit 1\): gh: expected head oid does not match/);
+  await assert.rejects(makeGithub(recorder(reply('not json')).run).queueState('owner/repo', 7, 'main'), /invalid JSON/);
 });
