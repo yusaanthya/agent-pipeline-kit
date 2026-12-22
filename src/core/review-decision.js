@@ -1,6 +1,7 @@
 // Offline advice for an interactive review. Policy and intent come from the
 // operator. No pull request text can supply either of them.
-import { readCodexState } from './codex.js';
+import { judgeCodex } from './codex.js';
+import { NO_BLOCKING } from './constants.js';
 import { matches, validatePattern } from './glob.js';
 
 const sha = (v) => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v);
@@ -23,7 +24,9 @@ function validPolicy(policy) {
     !policy.baseRef.startsWith('-') && !policy.baseRef.includes('..') &&
     list(policy.ownerOnly, (pattern) => path(pattern) && validatePattern(pattern) === null) &&
     list(policy.requiredChecks, name) && policy.requiredChecks.length > 0 &&
-    new Set(policy.requiredChecks).size === policy.requiredChecks.length;
+    new Set(policy.requiredChecks).size === policy.requiredChecks.length &&
+    // The manifest's field and value. Absent means strict: any finding needs a fix.
+    (policy.codex_clean === undefined || policy.codex_clean === NO_BLOCKING);
 }
 
 // Require the REST fields used for attribution and finding classification.
@@ -86,11 +89,8 @@ export function decide(snapshot) {
     else if (runs[0].status === 'failure') fix.push(`check-failed:${name}`);
     else if (runs[0].status === 'pending') wait.push(`check-pending:${name}`);
   }
-  const { comments, reviewComments, reviews } = codex;
-  const { state, code } = readCodexState({ headSha, comments, reviewComments, reviews });
-  if (state === 'pending') wait.push(`codex-${code}`);
-  else if (state === 'blocking' || state === 'advisory') fix.push(`codex-${code ?? 'finding-present'}`);
-  else if (state !== 'clean') blocked.push(`codex-${code}`);
+  const { reason } = judgeCodex({ headSha, codex, clean: policy.codex_clean });
+  if (reason !== null) ({ 'wait:codex': wait, 'fix:codex': fix, 'blocked:codex': blocked })[reason.verdict].push(`codex-${reason.code}`);
 
   if (ownerOnly) handoff.push('owner-only');
   if (snapshot.intent === 'review') handoff.push('review-only');

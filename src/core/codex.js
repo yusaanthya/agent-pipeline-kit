@@ -1,7 +1,7 @@
 // Codex review state: a port of the consumers' Codex review gate
 // script, with the review-body parsing moved into the core. Pure: the caller
 // passes the REST objects GitHub returns.
-import { CODEX_BOT } from './constants.js';
+import { CODEX_BOT, NO_BLOCKING } from './constants.js';
 
 const SUMMARY_MARKER = '<!-- codex-pull-request-review-summary -->';
 const RECEIPT_MARKER = '<!-- codex-review-receipt:v1 -->';
@@ -143,10 +143,14 @@ export function readCodexState({ headSha, comments, reviewComments, reviews, asO
 const reason = (verdict, code, detail) => (detail === undefined ? { verdict, code } : { verdict, code, detail });
 
 /**
- * Maps a Codex state to a reason: an advisory finding does not stop a merge.
+ * Maps a Codex state to a reason. The stance decides an advisory finding only:
+ * under 'no_blocking', the gate's and the default here, it does not object; under null (strict) it needs a fix.
+ * @param {object} codexState
+ * @param {'no_blocking'|null} [clean]
  * @returns {{verdict: string, code: string, detail?: string}|null}
  */
-export function codexReason(codexState) {
+export function codexReason(codexState, clean = NO_BLOCKING) {
+  if (clean !== NO_BLOCKING && clean !== null) throw new Error(`unknown codex_clean: ${clean}`);
   switch (codexState.state) {
     case 'pending':
       return reason('wait:codex', codexState.code);
@@ -155,9 +159,23 @@ export function codexReason(codexState) {
     case 'blocking':
       return reason('fix:codex', codexState.code);
     case 'advisory':
+      return clean === NO_BLOCKING ? null : reason('fix:codex', 'finding-present');
     case 'clean':
       return null;
     default:
       throw new Error(`unknown codex state: ${codexState.state}`);
   }
+}
+
+/**
+ * The one judgement of the Codex review of a head. The gate, its evidence and the
+ * interactive `decide` all call this, so they cannot read the same review differently.
+ * @param {{headSha: string, codex: {comments: object[], reviewComments: object[], reviews: object[]},
+ *   clean?: 'no_blocking'|null, asOf?: string|null}} input  a stance that is not stated is strict
+ * @returns {{state: object, reason: {verdict: string, code: string, detail?: string}|null}}
+ */
+export function judgeCodex({ headSha, codex, clean = null, asOf = null }) {
+  const { comments, reviewComments, reviews } = codex;
+  const state = readCodexState({ headSha, comments, reviewComments, reviews, asOf });
+  return { state, reason: codexReason(state, clean) };
 }

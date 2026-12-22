@@ -1,5 +1,6 @@
 // Manifest, schema version 1. Any invalid manifest is
 // `blocked:manifest`. Unknown keys are invalid at every level.
+import { NO_BLOCKING } from './constants.js';
 import { validatePattern } from './glob.js';
 import { validateLinePattern } from './content.js';
 
@@ -169,7 +170,7 @@ export function parseManifest(text) {
     const ok = Array.isArray(checks) && checks.length > 0 && checks.every((c) => typeof c === 'string' && c !== '');
     if (!ok) errors.push('checks: must be a non-empty array of check names');
   }
-  if (Object.hasOwn(manifest, 'codex_clean') && manifest.codex_clean !== 'no_blocking') errors.push('codex_clean: must be "no_blocking"');
+  if (Object.hasOwn(manifest, 'codex_clean') && manifest.codex_clean !== NO_BLOCKING) errors.push(`codex_clean: must be "${NO_BLOCKING}"`);
   if (Object.hasOwn(manifest, 'hold_paths')) checkPatterns(manifest.hold_paths, 'hold_paths', errors);
   if (Object.hasOwn(manifest, 'content_rules')) checkContentRules(manifest.content_rules, errors);
   if (Object.hasOwn(manifest, 'lanes')) {

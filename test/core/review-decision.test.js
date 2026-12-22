@@ -139,3 +139,72 @@ test('invalid or partial snapshots fail closed', () => {
   }
   assert.equal(decide(null).action, 'blocked');
 });
+
+// The stance of a repository whose P2 and P3 findings do not block: the manifest's `codex_clean`.
+function lenient(kind = 'advisory') {
+  const s = snapshot(kind);
+  s.policy.codex_clean = 'no_blocking';
+  return s;
+}
+
+test('no_blocking: an advisory finding alone is no fix; without the stance it is', () => {
+  const result = decide(lenient());
+  assert.equal(result.action, 'ready');
+  assert.equal(result.evidence, 'pass');
+  assert.deepEqual(result.reasons, []);
+  assert.deepEqual(decide(snapshot('advisory')).reasons, ['codex-finding-present']);
+});
+
+test('no_blocking: an advisory finding needs its thread resolved, and restores no missing authority, review or approval', () => {
+  const s = lenient();
+  for (const [patch, action, reasons] of [
+    [{ unresolvedThreads: 1 }, 'fix', ['unresolved-threads']],
+    [{ files: ['.agent-line/queue/a.md'] }, 'handoff', ['owner-only']],
+    [{ intent: 'review' }, 'handoff', ['review-only']],
+    [{ draft: true }, 'handoff', ['draft']],
+    [{ draft: true, unresolvedThreads: 1 }, 'fix', ['unresolved-threads', 'draft']],
+    [{ review: null }, 'review', ['review-missing']],
+    [{ review: { ...s.review, blockers: 1 } }, 'fix', ['review-blockers']],
+    [{ approvals: 'pending' }, 'wait', ['approvals-pending']],
+    [{ checks: s.checks.slice(1) }, 'wait', ['check-missing:check']],
+  ]) {
+    const result = decide({ ...s, ...patch });
+    assert.equal(result.action, action, JSON.stringify(patch));
+    assert.deepEqual(result.reasons, reasons);
+  }
+});
+
+test('no_blocking: P0 and P1, requested changes, an unknown priority and unclear evidence still stop', () => {
+  const titled = (title) => {
+    const s = lenient();
+    s.codex.reviewComments[0].body = title;
+    return s;
+  };
+  for (const [s, action, reason] of [
+    [lenient('blocking'), 'fix', 'codex-p0-p1'],
+    [titled('[P0] Fix'), 'fix', 'codex-p0-p1'],
+    [titled('[P1] Fix'), 'fix', 'codex-p0-p1'],
+    [titled('[P4] Unknown'), 'blocked', 'codex-finding-unclassified'],
+    [titled('No label'), 'blocked', 'codex-finding-unclassified'],
+  ]) {
+    assert.equal(decide(s).action, action, reason);
+    assert.deepEqual(decide(s).reasons, [reason]);
+  }
+  const s = lenient();
+  s.codex.reviews[0].state = 'CHANGES_REQUESTED';
+  assert.deepEqual(decide(s).reasons, ['codex-changes-requested']);
+  s.codex = { ...lenient().codex, reviewComments: [] };
+  assert.equal(decide(s).action, 'blocked');
+  assert.deepEqual(decide(s).reasons, ['codex-findings-unverified']);
+  s.codex.comments = [];
+  assert.equal(decide(s).action, 'wait');
+});
+
+test('a codex_clean value the manifest does not know is an invalid policy, never a default', () => {
+  for (const value of [null, '', 'no_findings', 'NO_BLOCKING', true, ['no_blocking']]) {
+    const s = snapshot();
+    s.policy.codex_clean = value;
+    assert.equal(decide(s).action, 'blocked');
+    assert.deepEqual(decide(s).reasons, ['invalid-policy']);
+  }
+});
