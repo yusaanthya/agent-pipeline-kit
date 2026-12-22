@@ -62,7 +62,7 @@ npm test
 
 | Command | What it does | Described in |
 | --- | --- | --- |
-| `evaluate` | Judges an open pull request and prints the verdict. | [The gate](docs/gate.md#commands) |
+| `evaluate` | Judges an open pull request and prints the verdict and the evidence. | [The gate](docs/gate.md#commands) |
 | `replay` | Reconstructs the verdict of one merged pull request. | [The gate](docs/gate.md#commands) |
 | `backtest` | Replays the pull requests merged in a period. | [The gate](docs/gate.md#commands) |
 | `merge` | Squash-merges a pull request, or adds it to the merge queue, when the verdict is `merge`. | [The gate](docs/gate.md#commands) |

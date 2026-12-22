@@ -34,6 +34,7 @@ State at this commit. The gate is a guardrail against honest agent mistakes: an 
 - A merge or push that does not go through `merge`, including `gh api`, and a changed manifest by someone who can write to the repository. `audit` reports such a push to a base branch afterwards; it does not stop it.
 - One-call changes to gate inputs: un-drafting, removing a title marker, closing a halt issue, editing or deleting a Codex comment. The gate treats them as agent-writable inputs that can only remove a stop the owner set.
 - The gate checks the diff at merge time. It does not protect against code that runs before the merge, such as a workflow a pull request changes and runs.
+- The gate and its `evidence` do not read review threads, so an advisory Codex finding that nobody answered passes. The interactive `decide` reads a count of unresolved threads from its caller. A finding that Codex puts in a review body has no thread, so under `no_blocking` nothing there asks for an answer to it.
 
 **Recorded from reviews.** Not fixed, because the inputs have not been seen in a real run.
 

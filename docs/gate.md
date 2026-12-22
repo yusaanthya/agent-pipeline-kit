@@ -2,13 +2,29 @@
 
 ## Commands
 
-- `evaluate` checks a live PR. The lane is the manifest's queue lane when the head branch is `claude/item-<id>`; any other head holds with `no-lane`.
+- `evaluate` checks a live PR. The lane is the manifest's queue lane when the head branch is `claude/item-<id>`; any other head holds with `no-lane`. It also prints the evidence apart from the verdict; see [Evidence without authority](#evidence-without-authority).
 - `replay` reconstructs a verdict for one merged PR. It selects the lane as `evaluate` does and prints the merge commit's `Auto-Merged-By:` line as `marker`.
 - `backtest` runs replay for PRs merged from `--since` inclusive to `--until` exclusive. The optional `--base` filters by target branch. It emits one JSON line per PR and a final summary. `anomalies` lists marked merges with a verdict other than `merge`, and `unmarkedNotMerge` lists such verdicts on unmarked merges. PRs whose evidence collection failed appear in both lists because their marker is unknown.
 - `audit` reports the commits on a base branch that did not come from a pull request merge GitHub made; see [Audit a base branch](audit.md#audit-a-base-branch). It needs no clone.
 - `merge` is the unattended merge path for a session that has no merge tool. It takes `--repo`, `--pr` and `--repo-dir` and no other option, so `--manifest` is a usage error. It evaluates the pull request as `evaluate` does, with the manifest from the default branch. When the verdict is `merge` and the commit of the kit checkout that runs the command equals the `kit` of that manifest, it makes one call, `PUT /repos/OWNER/NAME/pulls/N/merge`, with `merge_method` the verdict's method, `sha` the verdict's `expectedHeadSha`, `commit_title` the pull request title followed by ` (#N)`, as GitHub's own squash merge writes it, and `commit_message` the verdict's marker line. It does not retry. It prints one JSON object: the verdict's fields plus `kit` and `merged`, and exits `0` only after a merge or, on the queue route, an enqueue. When GitHub answers `merged: true` with a 40-character `sha`, `merged` is `true`, `mergeCommit` is that SHA, and the result has no `reason`. In every other case `merged` is `false`; it exits `1`, except after an enqueue, which has `merged: false` with `queued: true` and exits `0`. For a verdict other than `merge` nothing is written, and `reasons` say why. For a kit checkout that is not the pinned commit, or whose commit cannot be read, nothing is written and `reason` is `kit-mismatch`. For a failed write, or an answer that does not report a merge, `reason` is `merge-failed`. `detail` names the failure. A write that times out after GitHub merged the pull request also reports `merged: false`, so look at the pull request before you run it again. On a lane that merges through the merge queue, `merge` enqueues the pull request instead; see [Merge through the merge queue](#merge-through-the-merge-queue).
 
 `evaluate` and `replay` emit a JSON object and exit `0` for `merge` or `1` for any other verdict. `merge` exits `0` only when it merged or enqueued the pull request and `1` otherwise. `backtest` exits `0` after producing a summary even if it found anomalies, so inspect the JSON. It exits `1` if collecting the PR list fails. `audit` exits `0` without findings and `1` with a finding or a failed query. Invalid arguments exit `2`.
+
+## Evidence without authority
+
+The verdict answers whether the lane may merge a pull request, so one outside the lane always holds, however good it is. `evaluate` prints two more fields for a caller that has its own authority, such as an owner's session:
+
+```json
+{
+  "evidence": { "pass": false, "reasons": [{ "verdict": "fix:ci", "code": "check-failed", "detail": "check" }] },
+  "baseIsAncestor": true
+}
+```
+
+- `evidence.pass` is `true` when the pull request is open, GitHub reports it as mergeable, every check in `checks` succeeded on the head, and the Codex review of the head does not object under `codex_clean`. `evidence.reasons` lists each condition that failed, in the form and order of `reasons`. An invalid manifest or a failed collection does not pass.
+- `baseIsAncestor` is whether the base tip is an ancestor of the head, or `null` when the inputs could not be collected. It is not part of `evidence`: a promotion from a long-lived branch can fail it legitimately.
+
+Passing evidence is not permission. It leaves out the lane, holds, a draft, a halt issue and a freeze, which stay in `reasons`; `merge` decides by the verdict alone and does not print it. The exit code follows the verdict too, so read `evidence.pass` from the JSON. A caller that merges on it must require the merge to match `headSha`. What the evidence does not see is in the [threat model](threat-model.md).
 
 ## Configure policy
 
