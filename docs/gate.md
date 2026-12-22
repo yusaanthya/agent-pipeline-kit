@@ -26,6 +26,18 @@ The verdict answers whether the lane may merge a pull request, so one outside th
 
 Passing evidence is not permission. It leaves out the lane, holds, a draft, a halt issue and a freeze, which stay in `reasons`; `merge` decides by the verdict alone and does not print it. The exit code follows the verdict too, so read `evidence.pass` from the JSON. A caller that merges on it must require the merge to match `headSha`. What the evidence does not see is in the [threat model](threat-model.md).
 
+## Advisory findings in `decide`
+
+The interactive [`decide`](../examples/pr-review/README.md) takes `policy.codex_clean`, the manifest's field and its one value. Copy it from the repository's manifest if the repository's rules let advisory (P2 or P3) findings pass.
+
+- Absent: strict. A Codex finding of any priority on the current head gives `fix`.
+- `"no_blocking"`: an advisory finding alone does not give `fix`. Each one must still be answered, and its thread resolved, before a merge.
+- Any other value is `blocked` with `invalid-policy`.
+
+P0, P1, requested changes, an unknown priority and unclear evidence do not pass under either setting.
+
+Under both, `unresolvedThreads` above zero gives `fix`, so count every open thread, advisory ones included. `decide` trusts that count and does not check that each finding was answered; see the [threat model](threat-model.md) for what this leaves open.
+
 ## Configure policy
 
 Copy the example manifest and set `kit` to the kit checkout’s 40-character commit SHA. Replace `check` with the exact GitHub Actions check-run name and adapt the base branch, freeze rule, and paths to your repository. Commit it as `.agent-line/manifest.json` on the target repository’s default branch. The gate reads that file from the fetched default branch even when the PR targets another branch. [Example manifest](../examples/manifest.json)

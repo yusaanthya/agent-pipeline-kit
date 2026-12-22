@@ -29,7 +29,7 @@ Use the repository's normal policy and recheck the live PR before acting.
 | `headSha`, `baseRef`, `baseSha` | PR head, target branch and its current tip. Use full lowercase Git SHAs. Check the actual branch tip separately from the merge base. |
 | `complete` | Set true only after verifying the inputs belong to the same PR and revision, including all pages. Set false on partial reads. |
 | `files` | Nonempty list of repository-relative paths from the effective PR diff. Include both sides of renames. |
-| `policy` | Operator-supplied `baseRef`, `ownerOnly` globs using the kit's path matcher, nonempty `requiredChecks`, and optional `codex_clean`. Take the interactive rules from the trusted base. This separate profile does not import the unattended lane's defaults or path floor. |
+| `policy` | Operator-supplied `baseRef`, `ownerOnly` globs using the kit's path matcher, nonempty `requiredChecks`, and optional [`codex_clean`](../../docs/gate.md#advisory-findings-in-decide). Take the interactive rules from the trusted base. This separate profile does not import the unattended lane's defaults or path floor. |
 | `intent` | `merge` only when the caller established a valid request for this PR. Use `review` otherwise. A request cannot override an owner-only path. |
 | `review` | The independent review's `headSha`, `baseSha` and count of open `blockers`. Omit or use null when review is still needed. |
 | `approvals`, `unresolvedThreads` | `satisfied` (including no approval required), `pending` or `changes_requested`, plus a nonnegative unresolved thread count. |
@@ -39,19 +39,6 @@ Use the repository's normal policy and recheck the live PR before acting.
 This profile evaluates the code review only. If separate security checks
 are required, include them in the policy and supply their verified results
 as checks. A security review embedded in the bot summary is not evaluated.
-
-## Findings of P2 and below
-
-`policy.codex_clean` takes the manifest's field and its one value. Copy it from
-the repository's manifest if the repository's rules let advisory findings pass.
-
-- Absent: strict. Any finding of the current head returns `fix`.
-- `"no_blocking"`: a P2 or P3 finding alone does not return `fix`. Each finding
-  must still be answered: an unresolved thread returns `fix`, so count every
-  open thread in `unresolvedThreads`.
-- Any other value is `blocked` with `invalid-policy`.
-
-P0, P1, requested changes, an unknown priority and unclear evidence stop under both.
 
 ## Interpret a decision
 
