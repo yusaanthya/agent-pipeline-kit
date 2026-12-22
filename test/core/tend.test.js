@@ -62,3 +62,10 @@ test('tendPulls: a missing or invalid manifest, or one whose lane is not a queue
   caller.lanes.runner.kind = 'caller';
   assert.equal(tendPulls(JSON.stringify(caller), 'owner/repo', []).error, 'manifest-invalid');
 });
+
+test('tendStep: the queue route / in the queue or held after a removal is skipped; a removal behind the base is an update', () => {
+  assert.deepEqual(tendStep(verdict('wait:queue', [reason('wait:queue', 'in-merge-queue', 'QUEUED')])), { action: 'skip' });
+  assert.deepEqual(tendStep(verdict('hold:owner', [reason('hold:owner', 'queue-failed', 'failed_checks at x')])), { action: 'skip' });
+  assert.deepEqual(tendStep(verdict('hold:owner', [reason('hold:owner', 'queue-dequeued', 'manual at x')])), { action: 'skip' });
+  assert.deepEqual(tendStep(verdict('update:base', [reason('update:base', 'queue-failed', 'failed_checks at x')])), { action: 'update' });
+});

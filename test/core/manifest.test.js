@@ -249,3 +249,35 @@ test('max_open: zero, negative, fractional, a string or null is rejected', () =>
     assert.match(result.errors.join('\n'), /max_open/);
   }
 });
+
+test('merge: "direct" and "queue" on a lane are accepted and kept; absent is valid', () => {
+  for (const value of ['direct', 'queue']) {
+    const m = valid();
+    m.lanes.runner.merge = value;
+    const result = parseObject(m);
+    assert.equal(result.ok, true, value);
+    assert.equal(result.manifest.lanes.runner.merge, value);
+  }
+  assert.equal(Object.hasOwn(parseObject(valid()).manifest.lanes.runner, 'merge'), false);
+});
+
+test('merge: any other value is manifest-invalid', () => {
+  for (const value of ['Queue', 'squash', 'merge-queue', '', true, null, 1, ['queue'], { route: 'queue' }]) {
+    const m = valid();
+    m.lanes.runner.merge = value;
+    const result = parseObject(m);
+    assert.equal(result.ok, false, JSON.stringify(value));
+    assert.equal(result.code, 'manifest-invalid');
+    assert.match(result.errors.join('\n'), /lanes\.runner\.merge: must be "direct" or "queue"/);
+  }
+});
+
+test('merge: "queue" with freeze_while_open is manifest-invalid; "direct" with it is valid', () => {
+  const freeze = { head: 'preview', base: 'main' };
+  const queue = change((m) => { m.lanes.runner.merge = 'queue'; m.lanes.runner.freeze_while_open = freeze; });
+  const result = parseObject(queue);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'manifest-invalid');
+  assert.deepEqual(result.errors, ['lanes.runner.merge: "queue" cannot be combined with freeze_while_open']);
+  assert.equal(parseObject(change((m) => { m.lanes.runner.merge = 'direct'; m.lanes.runner.freeze_while_open = freeze; })).ok, true);
+});

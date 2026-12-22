@@ -65,7 +65,7 @@ npm test
 | `evaluate` | Judges an open pull request and prints the verdict. | [The gate](docs/gate.md#commands) |
 | `replay` | Reconstructs the verdict of one merged pull request. | [The gate](docs/gate.md#commands) |
 | `backtest` | Replays the pull requests merged in a period. | [The gate](docs/gate.md#commands) |
-| `merge` | Squash-merges a pull request when the verdict is `merge`. | [The gate](docs/gate.md#commands) |
+| `merge` | Squash-merges a pull request, or adds it to the merge queue, when the verdict is `merge`. | [The gate](docs/gate.md#commands) |
 | `tend` | Says what a run does next for the open queue pull requests. | [Tend and pick a queue](docs/queue.md) |
 | `pick` | Says which queue item a run claims next. | [Tend and pick a queue](docs/queue.md) |
 | `audit` | Reports commits on a base branch that no GitHub merge of a pull request made. | [Audit a base branch](docs/audit.md) |

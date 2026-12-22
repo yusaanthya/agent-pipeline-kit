@@ -35,7 +35,7 @@ A queue lane may set `"max_open"` (a positive integer); without it `pick` has no
 
 One run, in outline:
 
-1. Run `tend`. On an action, act on that pull request as the repository's procedure says; after pushing a fix or an update, request a review. On `none`, go on. Right after a merge GitHub has not yet computed whether the other pull requests still merge cleanly, so they give `wait:mergeable` for a short time.
+1. Run `tend`. On an action, act on that pull request as the repository's procedure says; after pushing a fix or an update, request a review. On a lane that merges through the merge queue, see [what the caller does](gate.md#merge-through-the-merge-queue) before `merge`. A queued pull request counts as open for `max_open` and as unmerged for `dependsOn`. On `none`, go on. Right after a merge GitHub has not yet computed whether the other pull requests still merge cleanly, so they give `wait:mergeable` for a short time.
 2. Return to a clean checkout of the base: abort an unfinished merge, discard uncommitted and untracked files, and check out the base.
 3. Run `pick`.
 4. On `item`, claim it: push `claude/item-<id>` at `baseSha` with one empty commit, without force. A rejected push means another run claimed it.

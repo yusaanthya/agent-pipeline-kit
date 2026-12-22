@@ -12,6 +12,7 @@ const S_NEW = '2'.repeat(40);
 const ZERO = '0'.repeat(40);
 
 export const SHAS = { HEAD, BASE, MB, MERGE_COMMIT, PARENT, TRUST, S_OLD, S_NEW };
+export const ENQUEUE_UUID = '5480325c-0000-4000-8000-00000000abcd';
 
 const manifest = JSON.stringify({
   schema: 1,
@@ -87,6 +88,14 @@ export function makeWorld(over = {}) {
     if (over.runHook) {
       const hooked = await over.runHook(cmd, args);
       if (hooked) return hooked;
+    }
+    if (cmd === 'gh' && args.includes('PUT') && args.some((a) => a.endsWith('/merge-async'))) {
+      // The enqueue request: `over.enqueue` is the canned answer, a `run` result (default: 202 pending).
+      return over.enqueue ?? reply(JSON.stringify({ status: 'pending', details: { message: 'Merge request enqueued.', uuid: ENQUEUE_UUID } }));
+    }
+    if (cmd === 'gh' && args.some((a) => a.includes('/merge-async/'))) {
+      // A read of the enqueue result: `over.enqueueStatus` answers each read in turn (default: enqueued).
+      return over.enqueueStatus ? over.enqueueStatus(args[args.length - 1]) : reply(JSON.stringify({ status: 'enqueued', details: { message: 'Pull request was added to the merge queue.' } }));
     }
     if (cmd === 'gh' && args.includes('PUT')) {
       // The merge write: `over.merge` is the canned answer, a `run` result (default: merged).

@@ -4,6 +4,9 @@
 // Copied from scripts/codex-review-gate.mjs in quorum-election-simulator.
 export const CODEX_BOT = Object.freeze({ id: 199175422, login: 'chatgpt-codex-connector[bot]' });
 
+// The account of GitHub's merge queue, as the issue timeline names the actor of its own removals.
+export const MERGE_QUEUE_BOT = Object.freeze({ id: 118344674, login: 'github-merge-queue[bot]' });
+
 // app.slug of check runs created by GitHub Actions.
 export const ACTIONS_APP_SLUG = 'github-actions';
 
@@ -68,7 +71,7 @@ export const QUEUE_DIR = '.agent-line/queue';
 export const REPORT_DIR = '.agent-line/reports';
 
 // Verdict precedence. The first match wins. `blocked` stands for every `blocked:*`
-// verdict and `wait` for `wait:ci`, `wait:codex` and `wait:mergeable`.
+// verdict and `wait` for `wait:ci`, `wait:codex`, `wait:mergeable` and `wait:queue`.
 export const VERDICT_ORDER = Object.freeze([
   'wait:halt',
   'wait:freeze',

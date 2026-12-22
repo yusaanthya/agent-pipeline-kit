@@ -230,6 +230,14 @@ async function gather({ repo, prNumber, replay, manifestFile }, { gh, git, readF
     if (haltIssues.length > 0 || pulls.length > 0) limits.push('reopen-history-unknown');
   }
 
+  // 9. Merge queue: live, and only when the head's lane merges through the queue.
+  const lane = queue && parsedManifest.ok ? Object.values(parsedManifest.manifest.lanes).find((l) => l.kind === 'queue') : undefined;
+  if (!replay && lane?.merge === 'queue') {
+    const timeline = await gh.paginate(`/repos/${repo}/issues/${prNumber}/timeline`);
+    const rules = await gh.paginate(`/repos/${repo}/rules/branches/${baseRef}`);
+    input.mergeQueue = queueFacts(timeline, rules, repoInfo, data);
+  }
+
   return {
     schema: 1,
     repo,
@@ -259,6 +267,41 @@ async function gather({ repo, prNumber, replay, manifestFile }, { gh, git, readF
     mergeMessage,
     mergeCommit,
     limits,
+  };
+}
+
+const stringOrNull = (value, what) => {
+  need(value === null || value === undefined || typeof value === 'string', `the API returned an invalid ${what}`);
+  return value ?? null;
+};
+
+const QUEUE_EVENTS = new Set(['added_to_merge_queue', 'removed_from_merge_queue']);
+
+// The actor of a timeline event, with the fields that identify the merge queue's own account.
+const actorOf = (actor) => (typeof actor === 'object' && actor !== null
+  ? { id: Number.isSafeInteger(actor.id) ? actor.id : null, login: typeof actor.login === 'string' ? actor.login : null, type: typeof actor.type === 'string' ? actor.type : null }
+  : null);
+
+// The merge-queue facts from the REST timeline (in time order: the last queue event is the
+// latest), the base branch's rules, the repository and the pull request. A time or actor
+// that cannot be read is passed on as null, and the core holds on it.
+function queueFacts(timeline, rules, repoInfo, pull) {
+  const events = timeline.filter((e) => QUEUE_EVENTS.has(e?.event));
+  const latest = events.length === 0 ? null : events[events.length - 1];
+  const at = typeof latest?.created_at === 'string' ? latest.created_at : null;
+  const mergeMethods = rules.filter((rule) => rule?.type === 'merge_queue').map((rule) => {
+    const method = rule.parameters?.merge_method;
+    need(typeof method === 'string', 'the API returned a merge_queue rule without a merge method');
+    return method;
+  });
+  return {
+    inQueue: latest?.event === 'added_to_merge_queue',
+    addedAt: latest?.event === 'added_to_merge_queue' ? at : null,
+    removal: latest?.event === 'removed_from_merge_queue' ? { createdAt: at, actor: actorOf(latest.actor) } : null,
+    body: stringOrNull(pull.body, 'pull request body'),
+    squashTitle: stringOrNull(repoInfo.squash_merge_commit_title, 'squash title setting'),
+    squashMessage: stringOrNull(repoInfo.squash_merge_commit_message, 'squash message setting'),
+    mergeMethods,
   };
 }
 

@@ -82,7 +82,7 @@ function checkLane(name, lane, errors) {
     errors.push(`${where}: must be an object`);
     return;
   }
-  checkKeys(lane, ['kind', 'base', 'auto_merge', 'tier', 'marker'], ['freeze_while_open', 'max_fix_rounds', 'max_open'], where, errors);
+  checkKeys(lane, ['kind', 'base', 'auto_merge', 'tier', 'marker'], ['freeze_while_open', 'max_fix_rounds', 'max_open', 'merge'], where, errors);
   if (Object.hasOwn(lane, 'kind') && lane.kind !== 'queue') errors.push(`${where}.kind: must be "queue"`);
   if (Object.hasOwn(lane, 'base')) {
     const error = branchError(lane.base);
@@ -124,6 +124,13 @@ function checkLane(name, lane, errors) {
         }
       }
     }
+  }
+  // The merge route. A queued pull request lands after the hand-off, so the freeze could not be honoured.
+  if (Object.hasOwn(lane, 'merge') && lane.merge !== 'direct' && lane.merge !== 'queue') {
+    errors.push(`${where}.merge: must be "direct" or "queue"`);
+  }
+  if (lane.merge === 'queue' && Object.hasOwn(lane, 'freeze_while_open')) {
+    errors.push(`${where}.merge: "queue" cannot be combined with freeze_while_open`);
   }
   if (Object.hasOwn(lane, 'marker')) {
     const marker = lane.marker;
