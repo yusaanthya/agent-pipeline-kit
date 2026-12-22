@@ -28,7 +28,7 @@ Passing evidence is not permission. It leaves out the lane, holds, a draft, a ha
 
 ## Advisory findings in `decide`
 
-The interactive [`decide`](../examples/pr-review/README.md) takes `policy.codex_clean`, the manifest's field and its one value. Copy it from the repository's manifest if the repository's rules let advisory (P2 or P3) findings pass.
+The interactive [`decide`](../examples/pr-review/README.md) takes `policy.codex_clean`, the manifest's field and its one value. Copy it from the repository's manifest if the repository's rules let advisory (P2 or P3) findings pass. `decide` judges the Codex review with the same function as the gate.
 
 - Absent: strict. A Codex finding of any priority on the current head gives `fix`.
 - `"no_blocking"`: an advisory finding alone does not give `fix`. Each one must still be answered, and its thread resolved, before a merge.
@@ -36,7 +36,7 @@ The interactive [`decide`](../examples/pr-review/README.md) takes `policy.codex_
 
 P0, P1, requested changes, an unknown priority and unclear evidence do not pass under either setting.
 
-Under both, `unresolvedThreads` above zero gives `fix`, so count every open thread, advisory ones included. `decide` trusts that count and does not check that each finding was answered; see the [threat model](threat-model.md) for what this leaves open.
+Under both, `unresolvedThreads` above zero gives `fix`, so count every open thread, advisory ones included. What `decide` does not see is in the [threat model](threat-model.md).
 
 ## Configure policy
 

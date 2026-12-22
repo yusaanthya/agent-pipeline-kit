@@ -34,7 +34,7 @@ Use the repository's normal policy and recheck the live PR before acting.
 | `review` | The independent review's `headSha`, `baseSha` and count of open `blockers`. Omit or use null when review is still needed. |
 | `approvals`, `unresolvedThreads` | `satisfied` (including no approval required), `pending` or `changes_requested`, plus a nonnegative unresolved thread count. |
 | `checks` | Normalize each trusted check run or commit status to `name`, `headSha`, and `status` of `success`, `failure` or `pending`. Supply the latest result per name and SHA after checking the expected provider. Duplicate current results for a required check block. |
-| `codex` | GitHub REST-shaped arrays of issue `comments`, inline `reviewComments` and `reviews`. Include user ID, login and body, original and current commits for inline findings, and commit and state for reviews. Preserve the bot summary markers. The kit checks bot identity and the reviewed SHA, and judges the review with the same function as the gate. |
+| `codex` | GitHub REST-shaped arrays of issue `comments`, inline `reviewComments` and `reviews`. Include user ID, login and body, original and current commits for inline findings, and commit and state for reviews. Preserve the bot summary markers. The kit checks bot identity and the reviewed SHA. |
 
 This profile evaluates the code review only. If separate security checks
 are required, include them in the policy and supply their verified results
