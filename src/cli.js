@@ -11,7 +11,7 @@ import { auditBase } from './core/audit.js';
 import { parseManifest } from './core/manifest.js';
 import { pick } from './core/pick.js';
 import { tendPulls, tendStep } from './core/tend.js';
-import { evaluate } from './core/verdict.js';
+import { evaluate, readEvidence } from './core/verdict.js';
 
 const USAGE = [
   'usage: agent-pipeline-gate evaluate --repo OWNER/NAME --pr N --repo-dir DIR [--manifest FILE]',
@@ -119,6 +119,10 @@ async function runOne(command, opts, io, kit) {
     manifestFile: opts.manifest ?? null,
   }, io);
   const out = { ...result, kit };
+  if (command === 'evaluate') {
+    out.evidence = input === null ? { pass: false, reasons: result.reasons } : readEvidence(input);
+    out.baseIsAncestor = input?.baseIsAncestor ?? null;
+  }
   if (command === 'replay') {
     out.mergeCommit = input?.mergeCommit ?? null;
     out.mergedAt = input?.asOf ?? null;

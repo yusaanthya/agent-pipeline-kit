@@ -7,6 +7,9 @@ export const CODEX_BOT = Object.freeze({ id: 199175422, login: 'chatgpt-codex-co
 // The account of GitHub's merge queue, as the issue timeline names the actor of its own removals.
 export const MERGE_QUEUE_BOT = Object.freeze({ id: 118344674, login: 'github-merge-queue[bot]' });
 
+// The one value of a `codex_clean` policy field: findings of P2 and below do not object.
+export const NO_BLOCKING = 'no_blocking';
+
 // app.slug of check runs created by GitHub Actions.
 export const ACTIONS_APP_SLUG = 'github-actions';
 

@@ -8,7 +8,7 @@ import { matches } from './glob.js';
 import { evaluateContentRules } from './content.js';
 import { parseManifest } from './manifest.js';
 import { readMergeField } from './queue.js';
-import { readCodexState, codexReason } from './codex.js';
+import { judgeCodex } from './codex.js';
 
 /**
  * @typedef {object} GateInput
@@ -139,6 +139,65 @@ function latestRun(runs) {
     if (aKey > bKey || (aKey === bKey && run.id > best.id)) best = run;
   }
   return best;
+}
+
+/**
+ * The required checks of a head: the latest run of each name must have succeeded.
+ * @param {string[]} names
+ * @param {object[]|undefined} checkRuns
+ * @param {number|null} tMs  the time a replay judges at; null means live
+ * @returns {Reason[]}
+ */
+function checkReasons(names, checkRuns, tMs) {
+  const reasons = [];
+  for (const name of names) {
+    const runs = (checkRuns ?? []).filter((run) => run.name === name && run.app?.slug === ACTIONS_APP_SLUG &&
+      (tMs === null || timeOf(run.started_at) <= tMs));
+    const run = latestRun(runs);
+    if (run === null) {
+      reasons.push({ verdict: 'wait:ci', code: 'check-missing', detail: name });
+      continue;
+    }
+    const completedAt = timeOf(run.completed_at);
+    const done = run.status === 'completed' && (tMs === null || (!Number.isNaN(completedAt) && completedAt <= tMs));
+    if (!done) reasons.push({ verdict: 'wait:ci', code: 'check-running', detail: name });
+    else if (run.conclusion === 'success') continue;
+    else if (run.conclusion === 'failure') reasons.push({ verdict: 'fix:ci', code: 'check-failed', detail: name });
+    else reasons.push({ verdict: 'blocked:check', code: 'check-conclusion', detail: `${name}=${run.conclusion}` });
+  }
+  return reasons;
+}
+
+const NOT_OPEN = Object.freeze({ verdict: 'blocked:not-open', code: 'not-open' });
+
+// What GitHub reports about merging a live pull request, as a reason; null when it is mergeable.
+function mergeableReason(pr) {
+  if (pr.mergeable === true) return null;
+  if (pr.mergeable === false) return { verdict: 'blocked:not-mergeable', code: 'not-mergeable' };
+  return { verdict: 'wait:mergeable', code: 'mergeable-unknown' };
+}
+
+/**
+ * Whether the evidence for a live pull request is good, whoever may merge it: it is open and
+ * mergeable, and the required checks and the Codex review pass on its head. It says nothing
+ * about authority (lane, holds, draft, halt) or base ancestry, and `merge` does not read it.
+ * @param {GateInput} input
+ * @returns {{pass: boolean, reasons: Reason[]}} every failed condition, ordered as in a Verdict
+ */
+export function readEvidence(input) {
+  if (input.asOf !== null && input.asOf !== undefined) throw new Error('evidence is read live only');
+  const parsed = parseManifest(input.manifestText);
+  // Without a valid manifest the required checks and the Codex stance are unknown.
+  if (!parsed.ok) return { pass: false, reasons: [{ verdict: 'blocked:manifest', code: parsed.code, detail: parsed.errors[0] }] };
+  const { pr } = input;
+  const { checks, codex_clean: clean } = parsed.manifest;
+  const reasons = sortReasons([
+    pr.state === 'open' ? null : { ...NOT_OPEN },
+    ...checkReasons(checks, input.checkRuns, null),
+    judgeCodex({ headSha: pr.headSha, codex: input.codex, clean }).reason,
+    mergeableReason(pr),
+  ].filter((reason) => reason !== null));
+  return { pass: reasons.length === 0, reasons };
 }
 
 /**
@@ -279,7 +338,7 @@ export function evaluate(input) {
   if (typeof pr.headRepo !== 'string' || pr.headRepo.toLowerCase() !== String(input.repo).toLowerCase()) {
     add('hold:owner', 'fork');
   }
-  if (!replay && pr.state !== 'open') add('blocked:not-open', 'not-open');
+  if (!replay && pr.state !== 'open') add(NOT_OPEN.verdict, NOT_OPEN.code);
   if (input.files.length === 0) add('blocked:empty-diff', 'empty-diff');
   for (const f of input.files) {
     if (!f.pathBytesOk) add('blocked:input', 'path-encoding', f.path);
@@ -308,40 +367,22 @@ export function evaluate(input) {
   for (const reason of changeSetReasons(manifest, lane, reportId, input.files, input.contents)) add(reason.verdict, reason.code, reason.detail);
 
   // Checks.
-  for (const name of manifest.checks) {
-    const runs = (input.checkRuns ?? []).filter((run) => run.name === name && run.app?.slug === ACTIONS_APP_SLUG &&
-      (!replay || timeOf(run.started_at) <= tMs));
-    const run = latestRun(runs);
-    if (run === null) {
-      add('wait:ci', 'check-missing', name);
-      continue;
-    }
-    const completedAt = timeOf(run.completed_at);
-    const done = run.status === 'completed' && (!replay || (!Number.isNaN(completedAt) && completedAt <= tMs));
-    if (!done) add('wait:ci', 'check-running', name);
-    else if (run.conclusion === 'success') continue;
-    else if (run.conclusion === 'failure') add('fix:ci', 'check-failed', name);
-    else add('blocked:check', 'check-conclusion', `${name}=${run.conclusion}`);
-  }
+  for (const reason of checkReasons(manifest.checks, input.checkRuns, tMs)) add(reason.verdict, reason.code, reason.detail);
 
   // Codex.
-  const codexState = readCodexState({
-    headSha: pr.headSha,
-    comments: input.codex.comments,
-    reviewComments: input.codex.reviewComments,
-    reviews: input.codex.reviews,
-    asOf: replay ? input.asOf : null,
+  const { state: codexState, reason: codex } = judgeCodex({
+    headSha: pr.headSha, codex: input.codex, clean: manifest.codex_clean, asOf: replay ? input.asOf : null,
   });
   if (codexState.editedAfterAsOf) limits.push('codex-edited-after-merge');
-  const codex = codexReason(codexState);
   if (codex !== null) add(codex.verdict, codex.code, codex.detail);
   // Ancestry and mergeability. The merge queue builds a pull request on top of the
   // base itself, so on a lane that merges through it a stale base alone is no reason.
   const queueRoute = lane !== null && lane.merge === 'queue';
   if (!input.baseIsAncestor && (!queueRoute || (!replay && pr.mergeable === false))) add('update:base', 'base-not-ancestor');
   if (!replay) {
-    if (pr.mergeable === false && input.baseIsAncestor) add('blocked:not-mergeable', 'not-mergeable');
-    else if (pr.mergeable !== true && pr.mergeable !== false) add('wait:mergeable', 'mergeable-unknown');
+    // A conflict on a stale base is reported as the stale base above.
+    const reason = mergeableReason(pr);
+    if (reason !== null && (pr.mergeable !== false || input.baseIsAncestor)) add(reason.verdict, reason.code);
   }
 
   // Merge queue: live only, on an open pull request of a lane that merges through it.

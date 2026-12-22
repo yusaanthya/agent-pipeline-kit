@@ -1,0 +1,25 @@
+{
+  "source": {
+    "repo": "yusaanthya/agent-pipeline-kit",
+    "pull": 13,
+    "note": "The head moved after the review."
+  },
+  "expected": {
+    "state": "pending",
+    "code": "stale-review"
+  },
+  "headSha": "80b6c2129fb9863f561243ea2865b17c4086c174",
+  "comments": [
+    {
+      "user": {
+        "id": 199175422,
+        "login": "chatgpt-codex-connector[bot]"
+      },
+      "body": "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {\"code_review\":{\"commit_sha\":\"e442591387428c90b5de96ef46c8b31d4f4f0116\",\"has_any_findings\":false,\"has_unresolved_findings\":false,\"status\":\"completed\"},\"security_review\":{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null}} -->",
+      "created_at": "2026-11-24T16:18:39Z",
+      "updated_at": "2026-11-24T16:20:07Z"
+    }
+  ],
+  "reviewComments": [],
+  "reviews": []
+}
