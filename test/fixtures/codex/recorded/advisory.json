@@ -1,0 +1,48 @@
+{
+  "source": {
+    "repo": "Yusa-Personal/quorum-election-simulator",
+    "pull": 86,
+    "note": "One P2 finding on the head, unresolved by the bot's own flag."
+  },
+  "expected": {
+    "state": "advisory",
+    "code": null
+  },
+  "headSha": "87096d957019683519e1d2cb07afb83b308df248",
+  "comments": [
+    {
+      "user": {
+        "id": 199175422,
+        "login": "chatgpt-codex-connector[bot]"
+      },
+      "body": "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {\"code_review\":{\"commit_sha\":\"87096d957019683519e1d2cb07afb83b308df248\",\"has_any_findings\":true,\"has_unresolved_findings\":true,\"status\":\"completed\"},\"security_review\":{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null}} -->",
+      "created_at": "2026-12-20T20:54:45Z",
+      "updated_at": "2026-12-20T20:55:55Z"
+    }
+  ],
+  "reviewComments": [
+    {
+      "user": {
+        "id": 199175422,
+        "login": "chatgpt-codex-connector[bot]"
+      },
+      "body": "**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Avoid matching platform-specific filesystem error text**\n\n<!-- codex-code-review-finding:v1 -->",
+      "commit_id": "87096d957019683519e1d2cb07afb83b308df248",
+      "original_commit_id": "87096d957019683519e1d2cb07afb83b308df248",
+      "created_at": "2026-12-20T20:55:52Z",
+      "updated_at": "2026-12-20T20:55:52Z"
+    }
+  ],
+  "reviews": [
+    {
+      "user": {
+        "id": 199175422,
+        "login": "chatgpt-codex-connector[bot]"
+      },
+      "state": "COMMENTED",
+      "body": "<!-- codex-review-receipt:v1 -->\n\n### 💡 Codex Review\n\nHere are some automated review suggestions for this pull request.\n\n**Reviewed commit:** `87096d9570`\n\n<!-- codex-review-turn:55f6442adf6672825c4b48affc535968395e17843c4488f825b0749e27d2847b:findings -->",
+      "commit_id": "87096d957019683519e1d2cb07afb83b308df248",
+      "submitted_at": "2026-12-20T20:55:52Z"
+    }
+  ]
+}
