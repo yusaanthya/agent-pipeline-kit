@@ -45,11 +45,11 @@ export function claimsWithoutPull(repo, branches, pulls) {
  */
 
 /**
- * @param {PickInput} input
- * @returns {{action: 'stop', reason: string, detail: string}
+ * @typedef {{action: 'stop', reason: string, detail: string}
  *   | {action: 'item', id: string, base: string, baseSha: string, skipped: object[]}
- *   | {action: 'none', reason: 'waiting'|'empty', skipped: object[]}
- *   | {error: string, detail: string}}
+ *   | {action: 'none', reason: 'waiting'|'empty', skipped: object[]}} PickAction
+ * @param {PickInput} input
+ * @returns {(PickAction & {error?: undefined}) | {error: string, detail: string}}
  */
 export function pick(input) {
   const queue = queueLane(input.manifestText);
@@ -63,6 +63,7 @@ export function pick(input) {
 }
 
 // A claim without a pull request, or the open-pull-request cap.
+/** @returns {PickAction|null} */
 function stop(input, lane) {
   const orphaned = [];
   const inProgress = [];
@@ -81,6 +82,7 @@ function stop(input, lane) {
   return null;
 }
 
+/** @returns {PickAction} */
 function select(input, lane) {
   const files = input.entries.filter(isItemFile);
   const names = new Set(files.map((f) => f.name.slice(0, -3)));
@@ -142,6 +144,7 @@ function select(input, lane) {
   const candidates = [...valid.values()]
     .filter((item) => !claimed.has(item.id) && item.status === 'ready')
     .sort((a, b) => Date.parse(a.created) - Date.parse(b.created) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  /** @type {import('./queue.js').QueueItem|null} */
   let chosen = null;
   let waiting = false;
   for (const item of candidates) {

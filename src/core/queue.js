@@ -52,11 +52,13 @@ function readDependsOn(value) {
  * Reads a queue item and checks what the kit uses of it. Other front matter keys
  * are allowed and ignored. Whether `dependsOn` names existing items is checked by
  * the caller, which knows the folder.
+ * @typedef {{id: string, status: string, created: string, dependsOn: string[], merge: 'runner'|'owner'|null}} QueueItem
  * @param {string} name the file name in the queue folder
  * @param {string} text
- * @returns {{ok: true, item: {id: string, status: string, created: string, dependsOn: string[], merge: 'runner'|'owner'|null}} | {ok: false, error: string}}
+ * @returns {{ok: true, item: QueueItem} | {ok: false, error: string}}
  */
 export function parseItem(name, text) {
+  /** @returns {{ok: false, error: string}} */
   const bad = (error) => ({ ok: false, error });
   if (typeof text !== 'string') return bad('unreadable');
   const lines = text.split('\n');
@@ -79,6 +81,7 @@ export function parseItem(name, text) {
   if (status === undefined || !STATUS.test(status)) return bad('status: missing or not lowercase words joined by hyphens');
   const created = fields.get('created');
   if (created === undefined || !CREATED.test(created) || Number.isNaN(Date.parse(created))) return bad('created: missing or not an ISO 8601 time');
+  /** @type {string[]|null} */
   let dependsOn = [];
   if (fields.has('dependsOn')) {
     dependsOn = readDependsOn(fields.get('dependsOn'));
@@ -99,7 +102,7 @@ export function parseItem(name, text) {
 /**
  * The queue lane of a manifest, for `tend` and `pick`.
  * @param {string|null} manifestText
- * @returns {{ok: true, name: string, lane: object} | {ok: false, error: string, detail: string}}
+ * @returns {{ok: true, name: string, lane: import('./manifest.js').Lane} | {ok: false, error: string, detail: string}}
  */
 export function queueLane(manifestText) {
   const parsed = parseManifest(manifestText);

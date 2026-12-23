@@ -20,7 +20,7 @@ function need(condition, message) {
 
 /**
  * @param {{repo: string, prNumber: number, repoDir: string, replay?: boolean, manifestFile?: string|null}} options
- * @param {{run: Function, readFile: (path: string) => Promise<string>, pid?: number}} deps
+ * @param {{run: typeof import('./proc.js').run, readFile: (path: string) => Promise<string>, pid?: number}} deps
  * @returns {Promise<import('../core/verdict.js').GateInput>} throws on any failed or unexpected API or git result
  */
 export async function collect(options, deps) {
@@ -212,7 +212,7 @@ async function gather({ repo, prNumber, replay, manifestFile }, { gh, git, readF
     pulls = [];
     const manifest = parseManifest(manifestText);
     const freezes = manifest.ok
-      ? Object.values(manifest.manifest.lanes).map((lane) => lane.freeze_while_open).filter(Boolean)
+      ? Object.values(manifest.manifest.lanes).map((lane) => lane.freeze_while_open).filter((freeze) => !!freeze)
       : [];
     if (freezes.length > 0) limits.push('freeze-retarget-unknown');
     const seen = new Set();
@@ -340,7 +340,7 @@ async function trustedManifest(repo, gh, git, refs, state) {
 /**
  * The input of `tendPulls`: the manifest of the default branch and the open pull requests.
  * @param {{repo: string, repoDir: string}} options
- * @param {{run: Function, pid?: number}} deps
+ * @param {{run: typeof import('./proc.js').run, pid?: number}} deps
  * @returns {Promise<{manifestText: string|null, pulls: object[]}>} throws on any failed or unexpected API or git result
  */
 export async function collectTend(options, deps) {
@@ -358,7 +358,7 @@ export async function collectTend(options, deps) {
  * The input of `pick`, except the repository and the time. Without a queue lane
  * in the manifest only `manifestText` is read, and `pick` reports why.
  * @param {{repo: string, repoDir: string}} options
- * @param {{run: Function, pid?: number}} deps
+ * @param {{run: typeof import('./proc.js').run, pid?: number}} deps
  * @returns {Promise<Omit<import('../core/pick.js').PickInput, 'repo'|'now'>>} throws on any failed or unexpected API or git result
  */
 export async function collectPick(options, deps) {
@@ -407,7 +407,7 @@ const AUDIT_MAX_PAGES = 100;
  * no write. The tip is read once, and the commit list and the pull requests are read
  * after it, so that every merge up to that tip is in the list of pull requests.
  * @param {{repo: string, base: string, from: string}} options
- * @param {{run: Function}} deps
+ * @param {{run: typeof import('./proc.js').run}} deps
  * @returns {Promise<import('../core/audit.js').AuditInput>} throws on any failed or unexpected API result
  */
 export async function collectAudit(options, deps) {

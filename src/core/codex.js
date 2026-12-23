@@ -109,11 +109,14 @@ function stateOf(headSha, comments, reviewComments, reviews) {
 }
 
 /**
- * @returns {{state: 'pending'|'error'|'blocking'|'advisory'|'clean', code: string|null,
+ * @typedef {{state: 'pending'|'error'|'blocking'|'advisory'|'clean', code: string|null,
  *   hasAnyFindings: boolean|null, hasUnresolvedFindings: boolean|null,
- *   securityReview: object|null, editedAfterAsOf: boolean}}
+ *   securityReview: object|null, editedAfterAsOf: boolean}} CodexState
+ * @param {{headSha: string, comments: object[], reviewComments: object[], reviews: object[], asOf?: string|null}} input
+ * @returns {CodexState}
  */
 export function readCodexState({ headSha, comments, reviewComments, reviews, asOf = null }) {
+  /** @type {number|null} */
   let asOfMs = null;
   if (asOf !== null) {
     asOfMs = Date.parse(asOf);
@@ -145,7 +148,7 @@ const reason = (verdict, code, detail) => (detail === undefined ? { verdict, cod
 /**
  * Maps a Codex state to a reason. The stance decides an advisory finding only:
  * under 'no_blocking', the gate's and the default here, it does not object; under null (strict) it needs a fix.
- * @param {object} codexState
+ * @param {CodexState} codexState
  * @param {'no_blocking'|null} [clean]
  * @returns {{verdict: string, code: string, detail?: string}|null}
  */
@@ -172,7 +175,7 @@ export function codexReason(codexState, clean = NO_BLOCKING) {
  * interactive `decide` all call this, so they cannot read the same review differently.
  * @param {{headSha: string, codex: {comments: object[], reviewComments: object[], reviews: object[]},
  *   clean?: 'no_blocking'|null, asOf?: string|null}} input  a stance that is not stated is strict
- * @returns {{state: object, reason: {verdict: string, code: string, detail?: string}|null}}
+ * @returns {{state: CodexState, reason: {verdict: string, code: string, detail?: string}|null}}
  */
 export function judgeCodex({ headSha, codex, clean = null, asOf = null }) {
   const { comments, reviewComments, reviews } = codex;

@@ -169,8 +169,8 @@ function entryReasons(rules, f, contents) {
  * the order of `files`; a reason names a path and one word, never file text.
  * A target whose blobs the collector did not supply, or supplied against the
  * status, gives `blocked:input` (`content-missing`).
- * @param {object} manifest a validated manifest
- * @param {object[]} files FileChange entries
+ * @param {import('./manifest.js').Manifest} manifest a validated manifest
+ * @param {import('./verdict.js').FileChange[]} files
  * @param {Record<string, {base: object, head: object}>|undefined} contents
  * @returns {{verdict: string, code: string, detail: string}[]}
  */
@@ -182,8 +182,8 @@ export function evaluateContentRules(manifest, files, contents) {
 /**
  * The paths whose blobs the collector must read: entries that match a glob of
  * `hold_on_line_change` and are content targets. In diff order, each path once.
- * @param {object} manifest a validated manifest
- * @param {object[]} files FileChange entries
+ * @param {import('./manifest.js').Manifest} manifest a validated manifest
+ * @param {import('./verdict.js').FileChange[]} files
  * @returns {string[]}
  */
 export function contentTargets(manifest, files) {

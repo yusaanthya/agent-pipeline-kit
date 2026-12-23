@@ -31,7 +31,7 @@ export function run(cmd, args, { cwd, maxBuffer = 256 * 1024 * 1024, timeoutMs =
       if (error && typeof error.code !== 'number') {
         reject(new Error(`${cmd} failed: ${error.killed ? 'timed out' : error.message}`, { cause: error }));
       } else {
-        resolve({ stdout, stderr, code: error ? error.code : 0 });
+        resolve({ stdout, stderr, code: typeof error?.code === 'number' ? error.code : 0 });
       }
     });
     if (input !== undefined) {
