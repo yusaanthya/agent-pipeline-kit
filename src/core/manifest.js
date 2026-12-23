@@ -143,8 +143,30 @@ function checkLane(name, lane, errors) {
 }
 
 /**
+ * @typedef {object} Lane                  a lane of a valid manifest
+ * @property {'queue'} kind
+ * @property {string} base
+ * @property {boolean} auto_merge
+ * @property {{default: 'hold', auto: string[]}} tier
+ * @property {string} marker
+ * @property {{head: string, base: string}} [freeze_while_open]
+ * @property {number|null} [max_fix_rounds]
+ * @property {number} [max_open]
+ * @property {'direct'|'queue'} [merge]
+ *
+ * @typedef {object} Manifest              a valid manifest
+ * @property {1} schema
+ * @property {string} kit
+ * @property {string[]} checks
+ * @property {'no_blocking'} codex_clean
+ * @property {string[]} hold_paths
+ * @property {{hold_on_add_delete?: string[], hold_on_line_change?: {glob: string, pattern: string}[]}} [content_rules]
+ * @property {Record<string, Lane>} lanes
+ */
+
+/**
  * @param {string|null} text
- * @returns {{ok: true, manifest: object} | {ok: false, code: 'manifest-missing'|'manifest-json'|'manifest-invalid', errors: string[]}}
+ * @returns {{ok: true, manifest: Manifest} | {ok: false, code: 'manifest-missing'|'manifest-json'|'manifest-invalid', errors: string[]}}
  */
 export function parseManifest(text) {
   if (text === null || text === undefined) {

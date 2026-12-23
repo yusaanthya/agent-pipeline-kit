@@ -27,8 +27,8 @@ export function tendPulls(manifestText, repo, pulls) {
 
 /**
  * What a verdict of `evaluate` asks of the run.
- * @param {import('./verdict.js').Verdict} verdict
- * @returns {{action: 'merge'|'fix'|'update'} | {action: 'mark', note: string} | {action: 'skip'} | {error: 'collect-failed', detail: string}}
+ * @param {Pick<import('./verdict.js').Verdict, 'verdict'|'reasons'>} verdict
+ * @returns {{action: 'merge'|'fix'|'update'|'skip', note?: undefined, error?: undefined} | {action: 'mark', note: string, error?: undefined} | {error: 'collect-failed', detail: string}}
  */
 export function tendStep(verdict) {
   const failed = verdict.reasons.find((r) => r.code === 'collect-failed');

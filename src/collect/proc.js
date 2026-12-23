@@ -31,13 +31,16 @@ export function run(cmd, args, { cwd, maxBuffer = 256 * 1024 * 1024, timeoutMs =
       if (error && typeof error.code !== 'number') {
         reject(new Error(`${cmd} failed: ${error.killed ? 'timed out' : error.message}`, { cause: error }));
       } else {
-        resolve({ stdout, stderr, code: error ? error.code : 0 });
+        resolve({ stdout, stderr, code: typeof error?.code === 'number' ? error.code : 0 });
       }
     });
     if (input !== undefined) {
       // A process that exits before it reads its input must not crash this one.
-      child.stdin.on('error', () => {});
-      child.stdin.end(input);
+      // `child.stdin` is absent when the process cannot be started at all; that
+      // case is recorded, not handled (docs/threat-model.md, "Recorded from reviews").
+      const stdin = /** @type {import('node:stream').Writable} */ (child.stdin);
+      stdin.on('error', () => {});
+      stdin.end(input);
     }
   });
 }

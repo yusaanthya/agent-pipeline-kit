@@ -23,7 +23,7 @@ import { judgeCodex } from './codex.js';
  * @property {string|null} [queueItemText] present only when headRef matches QUEUE_BRANCH; null if the file is absent at baseSha; the core reads it only when the lane is the queue lane
  * @property {Record<string, {base: ContentSide, head: ContentSide}>} [contents]
  *           keyed by the diff path; present exactly for the paths contentTargets(manifest, files) returns
- * @property {object[]} checkRuns          REST check runs on headSha: id, name, app.slug, status, conclusion, started_at, completed_at
+ * @property {CheckRun[]} checkRuns        REST check runs on headSha
  * @property {{comments: object[], reviewComments: object[], reviews: object[]}} codex
  *           REST issue comments (id, user.id, user.login, body, created_at, updated_at),
  *           review comments (+ commit_id, original_commit_id, in_reply_to_id),
@@ -83,6 +83,8 @@ import { judgeCodex } from './codex.js';
  */
 
 /** @typedef {{verdict: string, code: string, detail?: string}} Reason */
+/** @typedef {{id: number, name: string, app?: {slug?: string}|null, status: string, conclusion: string|null, started_at: string|null, completed_at: string|null}} CheckRun */
+/** @import { Lane, Manifest } from './manifest.js' */
 
 /**
  * @typedef {object} Verdict
@@ -91,7 +93,7 @@ import { judgeCodex } from './codex.js';
  * @property {string|null} lane
  * @property {string} headSha
  * @property {Reason[]} reasons            every failed condition, sorted by VERDICT_ORDER, stable within a class
- * @property {{method: 'squash', expectedHeadSha: string, commitMessage: string}|{route: 'queue', expectedHeadSha: string, marker: string}|null} merge
+ * @property {{method: 'squash', route?: undefined, expectedHeadSha: string, commitMessage: string}|{route: 'queue', expectedHeadSha: string, marker: string}|null} merge
  *                                         non-null only when verdict is 'merge'; the second form on a lane with "merge": "queue"
  * @property {{state: string, code: string|null}} codex
  * @property {string[]} limits             input.limits plus the core's own (for example 'codex-edited-after-merge')
@@ -129,6 +131,7 @@ function openAt(item, tMs) {
 
 // The latest run by start time, then by id.
 function latestRun(runs) {
+  /** @type {CheckRun|null} */
   let best = null;
   for (const run of runs) {
     if (best === null) { best = run; continue; }
@@ -144,7 +147,7 @@ function latestRun(runs) {
 /**
  * The required checks of a head: the latest run of each name must have succeeded.
  * @param {string[]} names
- * @param {object[]|undefined} checkRuns
+ * @param {CheckRun[]|undefined} checkRuns
  * @param {number|null} tMs  the time a replay judges at; null means live
  * @returns {Reason[]}
  */
@@ -203,11 +206,11 @@ export function readEvidence(input) {
 /**
  * The change-set conditions: floor, hold paths, mode, binary, content rules and,
  * with a lane, the allowlist and the own report exemption.
- * @param {object} manifest
- * @param {object|null} lane       the manifest's lane entry, or null
+ * @param {Manifest} manifest
+ * @param {Lane|null} lane         the manifest's lane entry, or null
  * @param {string|null} reportId   the queue item whose own report is exempt, or null
  * @param {FileChange[]} files
- * @param {object} [contents]
+ * @param {GateInput['contents']} [contents]
  * @returns {Reason[]} in the order the conditions are found
  */
 function changeSetReasons(manifest, lane, reportId, files, contents) {
@@ -235,6 +238,7 @@ function changeSetReasons(manifest, lane, reportId, files, contents) {
 }
 
 // The merge parameters of a `merge` verdict, by the lane's route.
+/** @type {(lane: Lane, headSha: string) => NonNullable<Verdict['merge']>} */
 const mergeOf = (lane, headSha) => (lane.merge === 'queue'
   ? { route: 'queue', expectedHeadSha: headSha, marker: lane.marker }
   : { method: 'squash', expectedHeadSha: headSha, commitMessage: lane.marker });
@@ -253,7 +257,7 @@ const isQueueBot = (actor) => actor?.id === MERGE_QUEUE_BOT.id && actor?.login =
 /**
  * The merge-queue conditions of a live, open pull request on a lane that merges through the queue.
  * @param {MergeQueueFacts|undefined} queue
- * @param {object[]} checkRuns
+ * @param {CheckRun[]} checkRuns
  * @param {boolean} baseIsAncestor
  * @returns {Reason[]}
  */
@@ -286,7 +290,7 @@ function queueReasons(queue, checkRuns, baseIsAncestor) {
 export function evaluate(input) {
   if (input?.schema !== 1) throw new Error('GateInput.schema must be 1');
   const replay = input.asOf !== null && input.asOf !== undefined;
-  const tMs = replay ? Date.parse(input.asOf) : null;
+  const tMs = replay ? Date.parse(/** @type {string} */ (input.asOf)) : null;
   if (replay && Number.isNaN(tMs)) throw new Error(`asOf is not a timestamp: ${input.asOf}`);
   const pr = input.pr;
   const limits = [...(input.limits ?? [])];
@@ -324,7 +328,7 @@ export function evaluate(input) {
   const queueMatch = QUEUE_BRANCH.exec(pr.headRef);
   const laneName = queueMatch === null ? null : Object.keys(manifest.lanes).find((name) => manifest.lanes[name].kind === 'queue') ?? null;
   const lane = laneName === null ? null : manifest.lanes[laneName];
-  const reportId = lane === null ? null : queueMatch[1];
+  const reportId = lane === null || queueMatch === null ? null : queueMatch[1];
 
   // Freeze.
   if (lane !== null && lane.freeze_while_open) {

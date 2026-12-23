@@ -118,6 +118,7 @@ async function runOne(command, opts, io, kit) {
     replay: command === 'replay',
     manifestFile: opts.manifest ?? null,
   }, io);
+  /** @type {Record<string, unknown>} */
   const out = { ...result, kit };
   if (command === 'evaluate') {
     out.evidence = input === null ? { pass: false, reasons: result.reasons } : readEvidence(input);
@@ -193,8 +194,9 @@ async function runMerge(opts, io, kit) {
     io.out(JSON.stringify({ ...result, kit, merged: false, ...extra }));
     return 1;
   };
-  if (result.verdict !== 'merge') return refuse();
-  const pinned = parseManifest(input.manifestText).manifest.kit;
+  if (result.verdict !== 'merge' || result.merge === null) return refuse();
+  const parsed = parseManifest(input.manifestText);
+  const pinned = parsed.ok ? parsed.manifest.kit : undefined;
   if (kit !== pinned) return refuse({ reason: 'kit-mismatch', detail: `the kit checkout is ${kit}, the manifest pins ${pinned}` });
   if (result.merge.route === 'queue') return enqueue(opts, io, result, input.mergeQueue, refuse, kit);
   const { method, expectedHeadSha, commitMessage } = result.merge;
