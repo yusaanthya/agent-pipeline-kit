@@ -290,7 +290,7 @@ function queueReasons(queue, checkRuns, baseIsAncestor) {
 export function evaluate(input) {
   if (input?.schema !== 1) throw new Error('GateInput.schema must be 1');
   const replay = input.asOf !== null && input.asOf !== undefined;
-  const tMs = input.asOf !== null && input.asOf !== undefined ? Date.parse(input.asOf) : null;
+  const tMs = replay ? Date.parse(/** @type {string} */ (input.asOf)) : null;
   if (replay && Number.isNaN(tMs)) throw new Error(`asOf is not a timestamp: ${input.asOf}`);
   const pr = input.pr;
   const limits = [...(input.limits ?? [])];

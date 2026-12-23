@@ -111,7 +111,7 @@ function stateOf(headSha, comments, reviewComments, reviews) {
 /**
  * @typedef {{state: 'pending'|'error'|'blocking'|'advisory'|'clean', code: string|null,
  *   hasAnyFindings: boolean|null, hasUnresolvedFindings: boolean|null,
- *   securityReview: object|null, editedAfterAsOf: boolean}} CodexState
+ *   securityReview: unknown, editedAfterAsOf: boolean}} CodexState
  * @param {{headSha: string, comments: object[], reviewComments: object[], reviews: object[], asOf?: string|null}} input
  * @returns {CodexState}
  */
