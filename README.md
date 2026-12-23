@@ -56,6 +56,7 @@ node src/cli.js backtest --repo OWNER/REPO --repo-dir /path/to/repo --since 2026
 node src/cli.js merge --repo OWNER/REPO --pr 123 --repo-dir /path/to/repo
 node src/cli.js audit --repo OWNER/REPO --base preview --from 0123456789abcdef0123456789abcdef01234567
 npm test
+npm ci --ignore-scripts && npm run typecheck # development only; running the kit needs no install
 ```
 
 ## Commands
