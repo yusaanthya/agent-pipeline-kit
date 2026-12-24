@@ -63,6 +63,7 @@ import { judgeCodex } from './codex.js';
  * @property {boolean} merged
  * @property {boolean} draft
  * @property {string} title                replay: the title as of asOf
+ * @property {string|null} body            the current body, also in a replay; only `tend` reads it
  * @property {string} headRepo             'owner/name'
  * @property {string} headRef
  * @property {string} headSha              40 lowercase hex, equal to the fetched head ref

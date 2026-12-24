@@ -1,7 +1,7 @@
 // Behaviour scenarios for `tend`, entered through `main` with the fake world.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkRun } from '../support/baseline.js';
+import { checkRun, codexSummary } from '../support/baseline.js';
 import { SHAS } from '../support/fake-world.js';
 import {
   headOf, listedPull, OWNER, QUEUE_REPO, queueBody, queueEvent, queueManifest, queueRest, REPO, tend, trustManifestKey,
@@ -53,6 +53,41 @@ test('tend: the fix-round cap is reached on a failed check / mark with the note'
   assert.equal(result.verdict, 'hold:owner');
   assert.deepEqual(codes(result.reasons), ['fix-round-cap', 'check-failed']);
   assert.equal(result.note, 'Fix-round cap reached; left for the owner.');
+});
+
+const nullReview = (number) => [codexSummary({ commit_sha: headOf(number), has_any_findings: null, has_unresolved_findings: null })];
+const noteFor = (number) => `Codex review requested again for ${headOf(number)}: the completed review gave no result.`;
+
+test('tend: the review completed without a result / read again after a minute, then review with the note, no write', async () => {
+  const { code, result, world, sleeps } = await tend([{ ...listedPull(3, 'a', { body: 'Summary' }), comments: nullReview(3) }]);
+  assert.equal(code, 0);
+  assert.deepEqual(result, {
+    action: 'review', pr: 3, headSha: headOf(3), verdict: 'blocked:codex',
+    reasons: [{ verdict: 'blocked:codex', code: 'findings-null' }], note: noteFor(3), skipped: [], kit: PINNED,
+  });
+  assert.deepEqual(sleeps, [60_000]);
+  for (const call of world.calls.filter((c) => c.cmd === 'gh')) assert.deepEqual(call.args.slice(0, 3), ['api', '--method', 'GET']);
+  refsDeleted(world, 3);
+});
+
+test('tend: the result arrives within the minute / the answer follows the second reading', async () => {
+  let reads = 0;
+  const comments = () => { reads += 1; return reads === 1 ? nullReview(3) : [codexSummary({ commit_sha: headOf(3) })]; };
+  const { result, sleeps } = await tend([listedPull(3, 'a')], { rest: { [`/repos/${REPO}/issues/3/comments`]: comments } });
+  assert.equal(result.action, 'merge');
+  assert.deepEqual(sleeps, [60_000]);
+});
+
+test('tend: a review was already requested again for this head / skipped without waiting, the next one acts', async () => {
+  const pulls = [
+    { ...listedPull(3, 'a', { body: `## Review fixes\n\n- ${noteFor(3)}\n`, created_at: '2026-11-01T00:00:00Z' }), comments: nullReview(3) },
+    listedPull(4, 'b', { created_at: '2026-11-02T00:00:00Z' }),
+  ];
+  const { result, sleeps } = await tend(pulls);
+  assert.equal(result.action, 'merge');
+  assert.equal(result.pr, 4);
+  assert.deepEqual(result.skipped.map((s) => [s.pr, s.verdict, codes(s.reasons)]), [[3, 'blocked:codex', ['findings-null']]]);
+  assert.deepEqual(sleeps, []);
 });
 
 test('tend: no open queue pull request / none', async () => {

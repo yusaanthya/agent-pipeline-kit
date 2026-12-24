@@ -80,7 +80,9 @@ function stateOf(headSha, comments, reviewComments, reviews) {
   if (['running', 'pending', 'queued'].includes(review.status)) return result('pending', 'review-incomplete', extra);
   if (review.status !== 'completed') return result('error', 'review-status', extra);
 
-  // 5. consistent findings flags
+  // 5. consistent findings flags; a completed review can leave them null, which is no result
+  const flags = [review.has_any_findings, review.has_unresolved_findings];
+  if (flags.includes(null) && flags.every((flag) => flag === null || typeof flag === 'boolean')) return result('error', 'findings-null', extra);
   if (typeof review.has_any_findings !== 'boolean' || typeof review.has_unresolved_findings !== 'boolean' ||
       (!review.has_any_findings && review.has_unresolved_findings)) {
     return result('error', 'invalid-findings-state', extra);

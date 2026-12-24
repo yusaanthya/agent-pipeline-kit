@@ -8,6 +8,14 @@ const CAP_NOTES = Object.freeze([
   ['fix-round-cap', 'Fix-round cap reached; left for the owner.'],
 ]);
 
+// Reasons that leave a review without a result as it is: the run may not act on the pull
+// request, or the merge queue holds it.
+const NO_NEW_REVIEW = new Set(['draft', 'title-marker', 'auto-merge-off', 'in-merge-queue']);
+
+// The note a run writes before it asks for the review again. Found in the body, it is the
+// record that this head had its one repeat.
+const reviewNote = (headSha) => `Codex review requested again for ${headSha}: the completed review gave no result.`;
+
 /**
  * The open pull requests of the queue lane: head `claude/item-<id>` in this
  * repository, base the lane's base; oldest first, then by number.
@@ -27,10 +35,11 @@ export function tendPulls(manifestText, repo, pulls) {
 
 /**
  * What a verdict of `evaluate` asks of the run.
- * @param {Pick<import('./verdict.js').Verdict, 'verdict'|'reasons'>} verdict
- * @returns {{action: 'merge'|'fix'|'update'|'skip', note?: undefined, error?: undefined} | {action: 'mark', note: string, error?: undefined} | {error: 'collect-failed', detail: string}}
+ * @param {Pick<import('./verdict.js').Verdict, 'verdict'|'reasons'> & {headSha: string|null}} verdict
+ * @param {string|null} [body] the pull request body
+ * @returns {{action: 'merge'|'fix'|'update'|'skip', note?: undefined, error?: undefined} | {action: 'mark'|'review', note: string, error?: undefined} | {error: 'collect-failed', detail: string}}
  */
-export function tendStep(verdict) {
+export function tendStep(verdict, body = null) {
   const failed = verdict.reasons.find((r) => r.code === 'collect-failed');
   if (failed !== undefined) return { error: 'collect-failed', detail: String(failed.detail ?? '') };
   const notes = CAP_NOTES.filter(([code]) => verdict.reasons.some((r) => r.code === code)).map(([, note]) => note);
@@ -38,5 +47,10 @@ export function tendStep(verdict) {
   if (verdict.verdict === 'merge') return { action: 'merge' };
   if (verdict.verdict === 'fix:ci' || verdict.verdict === 'fix:codex') return { action: 'fix' };
   if (verdict.verdict === 'update:base') return { action: 'update' };
+  if (verdict.verdict === 'blocked:codex' && verdict.reasons.some((r) => r.code === 'findings-null') &&
+      !verdict.reasons.some((r) => NO_NEW_REVIEW.has(r.code))) {
+    const note = reviewNote(verdict.headSha);
+    if (!(body ?? '').includes(note)) return { action: 'review', note };
+  }
   return { action: 'skip' };
 }

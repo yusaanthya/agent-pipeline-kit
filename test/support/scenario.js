@@ -109,8 +109,9 @@ export async function tend(pulls, over = {}, argv = ['tend', '--repo', REPO, '--
   });
   const out = [];
   const err = [];
-  const code = await main(argv, { run: world.run, out: (line) => out.push(line), err: (line) => err.push(line) });
-  return { code, result: out.length === 1 ? JSON.parse(out[0]) : null, out, err, world };
+  const sleeps = [];
+  const code = await main(argv, { run: world.run, out: (line) => out.push(line), err: (line) => err.push(line), sleep: async (ms) => { sleeps.push(ms); } });
+  return { code, result: out.length === 1 ? JSON.parse(out[0]) : null, out, err, world, sleeps };
 }
 
 const BODY = '## Goal\n\nx\n\n## Acceptance criteria\n\n- x\n\n## Out of scope\n\n- y\n';

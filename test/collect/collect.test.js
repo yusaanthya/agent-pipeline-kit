@@ -17,7 +17,7 @@ test('live: builds a GateInput that the core evaluates to merge', async () => {
   assert.equal(input.asOf, null);
   assert.deepEqual(input.pr, {
     number: 7, state: 'open', merged: false, draft: false, title: 'feat: add x',
-    headRepo: 'owner/repo', headRef: 'claude/item-sim-1', headSha: SHAS.HEAD, baseRef: 'main', mergeable: true,
+    body: null, headRepo: 'owner/repo', headRef: 'claude/item-sim-1', headSha: SHAS.HEAD, baseRef: 'main', mergeable: true,
   });
   assert.equal(input.baseSha, SHAS.BASE);
   assert.equal(input.baseIsAncestor, true);
