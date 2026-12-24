@@ -286,6 +286,9 @@ const queueError = (io, kit, error, detail) => {
   return 1;
 };
 
+// How long `tend` waits before it reads a completed review without a result once more.
+export const REVIEW_RESULT_PAUSE_MS = 60_000;
+
 // Evaluates the open queue-lane pull requests oldest first, as `evaluate` does, and
 // answers with the first one whose verdict asks for a changing action. Writes nothing.
 async function runTend(opts, io, kit) {
@@ -299,8 +302,15 @@ async function runTend(opts, io, kit) {
   if (!queue.ok) return queueError(io, kit, queue.error, queue.detail);
   const skipped = [];
   for (const number of queue.pulls) {
-    const { result } = await gate({ repo: opts.repo, prNumber: number, repoDir: opts['repo-dir'], replay: false, manifestFile: null }, io);
-    const step = tendStep(result);
+    const read = async () => {
+      const { result, input } = await gate({ repo: opts.repo, prNumber: number, repoDir: opts['repo-dir'], replay: false, manifestFile: null }, io);
+      return { result, step: tendStep(result, input?.pr.body) };
+    };
+    let { result, step } = await read();
+    if (step.error === undefined && step.action === 'review') {
+      await io.sleep(REVIEW_RESULT_PAUSE_MS);
+      ({ result, step } = await read());
+    }
     if (step.error !== undefined) return queueError(io, kit, step.error, `pull request #${number}: ${step.detail}`);
     if (step.action === 'skip') {
       skipped.push({ pr: number, verdict: result.verdict, reasons: result.reasons });

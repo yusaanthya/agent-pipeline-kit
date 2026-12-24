@@ -113,7 +113,7 @@ export function makeWorld(over = {}) {
       // The canned keys are written with the query as the code builds it.
       const exact = Object.keys(rest).find((k) => k === key || k === decodeURIComponent(key));
       if (exact === undefined) return reply('', 1, `HTTP 404: ${full}`);
-      const body = rest[exact];
+      const body = typeof rest[exact] === 'function' ? rest[exact]() : rest[exact];
       if (Array.isArray(body)) return reply(JSON.stringify(body.slice((page - 1) * 100, page * 100)));
       if (body && body.check_runs) return reply(JSON.stringify({ check_runs: body.check_runs.slice((page - 1) * 100, page * 100) }));
       return reply(JSON.stringify(body));

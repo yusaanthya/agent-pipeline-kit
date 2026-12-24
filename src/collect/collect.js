@@ -249,6 +249,7 @@ async function gather({ repo, prNumber, replay, manifestFile }, { gh, git, readF
       merged: data.merged === true,
       draft: replay ? false : data.draft === true,
       title,
+      body: stringOrNull(data.body, 'pull request body'),
       headRepo: data.head.repo?.full_name ?? '',
       headRef,
       headSha,

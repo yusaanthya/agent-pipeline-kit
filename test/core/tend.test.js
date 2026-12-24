@@ -28,6 +28,37 @@ test('tendStep: every other hold, blocked and wait verdict is skipped', () => {
   for (const [v, code] of rows) assert.deepEqual(tendStep(verdict(v, [reason(v, code)])), { action: 'skip' }, `${v} ${code}`);
 });
 
+const HEAD = 'c'.repeat(40);
+const noResult = reason('blocked:codex', 'findings-null');
+const NOTE = `Codex review requested again for ${HEAD}: the completed review gave no result.`;
+
+test('tendStep: a completed review without a result gives review with the note, also when the owner merges or the head needs more work', () => {
+  for (const others of [[], [reason('hold:owner', 'queue-merge-owner')], [reason('fix:ci', 'check-failed', 'check')], [reason('update:base', 'base-not-ancestor')]]) {
+    assert.deepEqual(tendStep(verdict('blocked:codex', [noResult, ...others]), 'Summary'), { action: 'review', note: NOTE });
+  }
+  assert.deepEqual(tendStep(verdict('blocked:codex', [noResult]), null), { action: 'review', note: NOTE });
+});
+
+test('tendStep: the body has the note for this head / skipped; for an earlier head / review', () => {
+  const v = verdict('blocked:codex', [noResult]);
+  assert.deepEqual(tendStep(v, `## Review fixes\r\n- ${NOTE}\r\n`), { action: 'skip' });
+  assert.deepEqual(tendStep(v, NOTE.replace(HEAD, 'd'.repeat(40))), { action: 'review', note: NOTE });
+});
+
+test('tendStep: no result on a pull request nobody should review again / skipped', () => {
+  for (const other of [reason('hold:owner', 'draft'), reason('hold:owner', 'title-marker'), reason('hold:owner', 'auto-merge-off'), reason('wait:queue', 'in-merge-queue')]) {
+    assert.deepEqual(tendStep(verdict('blocked:codex', [noResult, other]), ''), { action: 'skip' }, other.code);
+  }
+  assert.deepEqual(tendStep(verdict('blocked:not-open', [reason('blocked:not-open', 'not-open'), noResult]), ''), { action: 'skip' });
+  assert.deepEqual(tendStep(verdict('wait:halt', [reason('wait:halt', 'halt-issue-open'), noResult]), ''), { action: 'skip' });
+});
+
+test('tendStep: every other unreadable review is skipped', () => {
+  for (const code of ['review-status', 'invalid-findings-state', 'invalid-state', 'unsupported-format', 'ambiguous-summaries', 'findings-unverified']) {
+    assert.deepEqual(tendStep(verdict('blocked:codex', [reason('blocked:codex', code)]), ''), { action: 'skip' }, code);
+  }
+});
+
 test('tendStep: a collect-failed reason is an error, never a skip', () => {
   assert.deepEqual(tendStep(verdict('blocked:input', [reason('blocked:input', 'collect-failed', 'gh api failed')])), {
     error: 'collect-failed', detail: 'gh api failed',

@@ -19,9 +19,12 @@ node src/cli.js pick --repo OWNER/REPO --repo-dir /path/to/repo
 | `fix:ci` or `fix:codex` | `fix` |
 | `update:base` | `update` |
 | a reason `fix-round-cap` | `mark`, with `note`, the text the run writes when it marks the pull request for the owner |
+| `blocked:codex` with a reason `findings-null` | `review`, with `note`, once per head (below) |
 | any other `hold:*`, `blocked:*` or `wait:*` | none: the pull request is listed in `skipped` and the next one is evaluated |
 
-When no pull request needs an action, the answer is `{"action": "none", "skipped": [...]}`, so a lane with `auto_merge` false always gives `none`. A reason `collect-failed` is an error, never a skip. `tend` does not decide when a review is requested.
+When no pull request needs an action, the answer is `{"action": "none", "skipped": [...]}`, so a lane with `auto_merge` false always gives `none`. A reason `collect-failed` is an error, never a skip.
+
+**A review without a result.** Codex can report a review of the head as completed and leave its findings fields `null`. That is no result, so the gate blocks on it (`findings-null`), and the one time it was seen, asking for the review again gave a result. `tend` waits 60 seconds and reads the pull request once more; if the result is still missing, it answers `review`. The run then does two things in this order: it adds `note` to the pull request body, and it posts the review request. The note names the head and is the only record that the review was requested again: while the body holds it, `tend` lists the pull request in `skipped`. If the body cannot be written, the run posts nothing. `tend` never answers `review` for a draft, a title with an owner marker, a lane with `auto_merge` false, or a pull request in the merge queue. Every other review it cannot read stays blocked for the owner: a failed review, a usage limit, an unknown format. When else a review is requested is the run's part: after it pushes a fix or an update.
 
 **`pick`** answers whether the run may claim, and which item:
 
